@@ -1,0 +1,2044 @@
+"""Luozi v2 deterministic Windows tool layer.
+
+The planner (a strong LLM) never clicks pixels; it emits structured tool
+calls and this module performs them deterministically and reports *verified*
+state assertions:
+
+* Win32 (ctypes) for window enumeration / foreground / focus / close;
+* UI Automation (``uiautomation``) for reading, finding, clicking and setting
+  text, executed on a dedicated worker thread with per-call timeouts;
+* the filesystem for directory listings (never modified);
+* a safe AST-based arithmetic evaluator (no ``eval``) plus real keystrokes
+  into the Windows 11 Calculator, verified against the UIA display value.
+
+Public API
+----------
+``ToolBox(trace_dir=None)``
+    ``execute(name, args=None) -> dict``  unified result
+    ``observe(max_chars=3000) -> dict``   foreground + windows + foreground UIA text
+    ``cleanup(apps=None) -> dict``        close windows owned by this instance
+    ``owned_hwnds: set[int]``             hwnds opened/adopted by this instance
+
+Unified ``execute`` result::
+
+    {"ok": bool, "verified": bool, "summary": str, "data": {...}, "error": str|None}
+
+``ok`` means the operation was carried out without error.  ``verified`` is a
+real post-condition assertion (foreground == target window, calculator display
+== expected value, no visible window left after close, ...); it is never set
+optimistically.  Tools whose effect cannot be asserted deterministically
+(``press_keys``, ``type_text``, ``uia_click``) return ``verified=False`` and say
+so in the summary.
+"""
+
+from __future__ import annotations
+
+import ast
+import atexit
+import datetime as _dt
+import json
+import math
+import os
+import re
+import threading
+import time
+import weakref
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any, Iterable, Sequence
+
+from . import _winhelp as W
+
+DEFAULT_MAX_CHARS = 3000
+MAX_MAX_CHARS = 20000
+UIA_READ_TIMEOUT = 6.0
+EXPLORER_UI_MAX_CHARS = 40000
+MAX_EXPRESSION_CHARS = 120
+MAX_TYPE_TEXT_CHARS = 4000
+
+TOOL_NAMES: tuple[str, ...] = (
+    "get_state",
+    "list_windows",
+    "open_app",
+    "close_app",
+    "calculator_compute",
+    "explorer_list",
+    "list_files",
+    "read_window",
+    "press_keys",
+    "type_text",
+    "uia_find",
+    "uia_click",
+    "uia_set_text",
+)
+
+_TOOL_HANDLERS: dict[str, str] = {
+    "get_state": "_tool_get_state",
+    "list_windows": "_tool_list_windows",
+    "open_app": "_tool_open_app",
+    "close_app": "_tool_close_app",
+    "calculator_compute": "_tool_calculator_compute",
+    "explorer_list": "_tool_explorer_list",
+    "list_files": "_tool_list_files",
+    "read_window": "_tool_read_window",
+    "press_keys": "_tool_press_keys",
+    "type_text": "_tool_type_text",
+    "uia_find": "_tool_uia_find",
+    "uia_click": "_tool_uia_click",
+    "uia_set_text": "_tool_uia_set_text",
+}
+
+_APP_LABELS = {"calculator": "计算器", "explorer": "文件资源管理器", "wechat": "微信"}
+
+_APP_ALIASES = {
+    "计算器": "calculator",
+    "calculator": "calculator",
+    "calc": "calculator",
+    "windows计算器": "calculator",
+    "微软计算器": "calculator",
+    "计算器应用": "calculator",
+    "文件资源管理器": "explorer",
+    "资源管理器": "explorer",
+    "explorer": "explorer",
+    "fileexplorer": "explorer",
+    "windows资源管理器": "explorer",
+    "windows文件资源管理器": "explorer",
+    "文件管理器": "explorer",
+    "文件浏览器": "explorer",
+    "微信": "wechat",
+    "wechat": "wechat",
+    "weixin": "wechat",
+    "微信电脑版": "wechat",
+    "微信pc版": "wechat",
+    "wechatpc": "wechat",
+}
+
+_BROWSER_CLASSES = {"Chrome_WidgetWin_1", "MozillaWindowClass", "IEFrame", "WebView2"}
+_SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+
+
+class ToolArgError(ValueError):
+    """Invalid or missing tool argument (reported as ok=False, never raised to caller)."""
+
+
+# ---------------------------------------------------------------------------
+# unified result helpers
+# ---------------------------------------------------------------------------
+
+
+def _result(ok: bool, verified: bool, summary: str, data: dict | None = None, error: str | None = None) -> dict:
+    ok = bool(ok)
+    if not ok:
+        verified = False
+        if not error:
+            error = str(summary or "工具执行失败")
+    else:
+        error = None
+        verified = bool(verified)
+    summary_text = str(summary or "").strip()
+    if not summary_text:
+        summary_text = str(error) if error else ("完成" if ok else "失败")
+    return {
+        "ok": ok,
+        "verified": verified,
+        "summary": summary_text,
+        "data": data if isinstance(data, dict) else {},
+        "error": error,
+    }
+
+
+def _as_bool(value: Any, key: str, default: bool) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        token = value.strip().lower()
+        if token in ("true", "1", "yes", "y", "on", "是"):
+            return True
+        if token in ("false", "0", "no", "n", "off", "否"):
+            return False
+    raise ToolArgError(f"参数 {key} 必须是布尔值（true/false），收到：{value!r}")
+
+
+def _get_bool(args: dict, key: str, default: bool) -> bool:
+    if key not in args:
+        return default
+    return _as_bool(args.get(key), key, default)
+
+
+def _get_int(args: dict, key: str, default: int, low: int, high: int) -> int:
+    if key not in args or args[key] is None:
+        return default
+    value = args[key]
+    if isinstance(value, bool):
+        raise ToolArgError(f"参数 {key} 必须是整数，收到布尔值")
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    if not isinstance(value, int):
+        raise ToolArgError(f"参数 {key} 必须是整数，收到：{value!r}")
+    if value < low or value > high:
+        raise ToolArgError(f"参数 {key} 超出范围 [{low}, {high}]：{value}")
+    return value
+
+
+def _get_str(
+    args: dict,
+    key: str,
+    *,
+    required: bool = True,
+    default: str | None = None,
+    allow_empty: bool = False,
+    max_len: int | None = None,
+) -> str | None:
+    if key not in args or args.get(key) is None:
+        if required:
+            raise ToolArgError(f"缺少必填参数 {key}")
+        return default
+    value = args[key]
+    if not isinstance(value, str):
+        raise ToolArgError(f"参数 {key} 必须是字符串，收到：{type(value).__name__}")
+    if max_len is not None and len(value) > max_len:
+        raise ToolArgError(f"参数 {key} 过长（最多 {max_len} 个字符）")
+    if not allow_empty and not value.strip():
+        raise ToolArgError(f"参数 {key} 不能为空")
+    return value
+
+
+def _get_optional_text(args: dict, key: str) -> str | None:
+    value = args.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ToolArgError(f"参数 {key} 必须是字符串或 null，收到：{type(value).__name__}")
+    text = value.strip()
+    return text or None
+
+
+def _window_ref(args: dict, key: str) -> str | int | None:
+    value = args.get(key)
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ToolArgError(f"参数 {key} 必须是窗口标题（字符串）、hwnd（整数）或 null")
+    if isinstance(value, int):
+        if value <= 0:
+            raise ToolArgError(f"参数 {key} 的 hwnd 必须是正整数")
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            raise ToolArgError(f"参数 {key} 不能为空字符串（省略或 null 表示当前前台窗口）")
+        if len(text) > 200:
+            raise ToolArgError(f"参数 {key} 过长（最多 200 字符）")
+        return text
+    raise ToolArgError(f"参数 {key} 必须是窗口标题（字符串）、hwnd（整数）或 null")
+
+
+# ---------------------------------------------------------------------------
+# secret redaction / trace sanitising
+# ---------------------------------------------------------------------------
+
+_SECRET_PATTERNS = (
+    (re.compile(r"sk-[A-Za-z0-9_\-]{8,}"), "sk-***"),
+    (re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{8,}"), r"\1***"),
+    (
+        re.compile(
+            r"(?i)((?:api[_-]?key|access[_-]?key|secret|token|password|passwd|pwd|密码|密钥)\s*[:=：]\s*)[^\s,;，；]{4,}"
+        ),
+        r"\1***",
+    ),
+)
+
+
+def redact_sensitive(text: Any) -> str:
+    """Best-effort redaction of API keys / tokens / passwords from observed text."""
+
+    if text is None:
+        return ""
+    value = text if isinstance(text, str) else str(text)
+    if not value:
+        return ""
+    out = value
+    for pattern, replacement in _SECRET_PATTERNS:
+        out = pattern.sub(replacement, out)
+    return out
+
+
+def _sanitize_for_trace(value: Any, depth: int = 0) -> Any:
+    if depth > 4:
+        return "…"
+    if isinstance(value, str):
+        safe = redact_sensitive(value)
+        return safe if len(safe) <= 200 else safe[:200] + "…"
+    if isinstance(value, (bool, int, float)) or value is None:
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_for_trace(item, depth + 1) for item in list(value)[:20]]
+    if isinstance(value, dict):
+        return {str(key): _sanitize_for_trace(item, depth + 1) for key, item in list(value.items())[:20]}
+    return redact_sensitive(str(value))[:200]
+
+
+# ---------------------------------------------------------------------------
+# safe arithmetic (AST only; no eval)
+# ---------------------------------------------------------------------------
+
+_ALLOWED_EXPR_RE = re.compile(r"^[0-9+\-*/().\s]+$")
+_EXPR_TRANSLATION = str.maketrans(
+    {
+        "×": "*",
+        "＊": "*",
+        "÷": "/",
+        "／": "/",
+        "−": "-",
+        "－": "-",
+        "–": "-",
+        "—": "-",
+        "＋": "+",
+        "（": "(",
+        "）": ")",
+        "．": ".",
+    }
+)
+_BINARY_SYMBOLS = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/"}
+
+
+def normalize_expression(expression: Any) -> str:
+    """Validate + normalise an arithmetic expression (ASCII operators, no spaces)."""
+
+    if not isinstance(expression, str):
+        raise ToolArgError("expression 必须是字符串，如 25*4-10")
+    raw = expression.strip()
+    if not raw:
+        raise ToolArgError("expression 不能为空")
+    raw = raw.translate(_EXPR_TRANSLATION)
+    expr = "".join(raw.split())
+    if len(expr) > MAX_EXPRESSION_CHARS:
+        raise ToolArgError(f"expression 过长（最多 {MAX_EXPRESSION_CHARS} 个字符）")
+    if not _ALLOWED_EXPR_RE.match(expr):
+        raise ToolArgError("expression 只允许数字、小数点、+ - * / 和括号（不支持字母、百分号、乘方、取模等）")
+    return expr
+
+
+def _parse_expression(expr: str) -> ast.Expression:
+    try:
+        return ast.parse(expr, mode="eval")
+    except SyntaxError as exc:
+        raise ToolArgError(f"表达式语法错误：{exc.msg or exc}") from exc
+    except (ValueError, MemoryError, RecursionError) as exc:
+        raise ToolArgError(f"表达式无法解析：{exc}") from exc
+
+
+def _check_number_value(value: Any) -> Any:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ToolArgError("表达式只能包含数字常量")
+    if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):
+        raise ToolArgError("不支持非有限数字")
+    return value
+
+
+def _eval_standard(node: ast.AST) -> Any:
+    """Evaluate with ordinary mathematical precedence (used for ``expected_math``)."""
+
+    if isinstance(node, ast.Expression):
+        return _eval_standard(node.body)
+    if isinstance(node, ast.Constant):
+        return _check_number_value(node.value)
+    if isinstance(node, ast.UnaryOp):
+        value = _eval_standard(node.operand)
+        if isinstance(node.op, ast.UAdd):
+            return +value
+        if isinstance(node.op, ast.USub):
+            return -value
+        raise ToolArgError("只允许正负号一元运算")
+    if isinstance(node, ast.BinOp):
+        left = _eval_standard(node.left)
+        right = _eval_standard(node.right)
+        op = type(node.op)
+        try:
+            if op is ast.Add:
+                result = left + right
+            elif op is ast.Sub:
+                result = left - right
+            elif op is ast.Mult:
+                result = left * right
+            elif op is ast.Div:
+                if right == 0:
+                    raise ToolArgError("除数不能为 0")
+                result = left / right
+            else:
+                raise ToolArgError("只允许 + - * / 运算（不支持乘方、取模、整除等）")
+        except OverflowError as exc:
+            raise ToolArgError("结果超出可表示范围") from exc
+        return _guard_result(result)
+    raise ToolArgError(f"表达式包含不允许的语法：{type(node).__name__}")
+
+
+def _flatten_sequential(node: ast.AST, out: list[tuple[str, Any]]) -> None:
+    """Flatten the AST in reading order, mirroring Windows Calculator's standard mode.
+
+    Windows 11 Calculator in Standard mode is an immediate-execution calculator:
+    it applies operators left-to-right (``2+3*4`` -> 20) and ignores parentheses
+    (``2*(3+4)`` -> 10).  An in-order flatten of the AST reproduces exactly that
+    sequence of operands/operators while still rejecting any disallowed syntax.
+    """
+
+    if isinstance(node, ast.Expression):
+        _flatten_sequential(node.body, out)
+        return
+    if isinstance(node, ast.Constant):
+        out.append(("num", _check_number_value(node.value)))
+        return
+    if isinstance(node, ast.UnaryOp):
+        if not isinstance(node.op, (ast.UAdd, ast.USub)):
+            raise ToolArgError("只允许正负号一元运算")
+        start = len(out)
+        _flatten_sequential(node.operand, out)
+        if isinstance(node.op, ast.USub):
+            for index in range(start, len(out)):
+                if out[index][0] == "num":
+                    out[index] = ("num", -out[index][1])
+                    break
+            else:  # pragma: no cover - grammar guarantees a number
+                raise ToolArgError("一元负号位置无效")
+        return
+    if isinstance(node, ast.BinOp):
+        symbol = _BINARY_SYMBOLS.get(type(node.op))
+        if symbol is None:
+            raise ToolArgError("只允许 + - * / 运算（不支持乘方、取模、整除等）")
+        _flatten_sequential(node.left, out)
+        out.append(("op", symbol))
+        _flatten_sequential(node.right, out)
+        return
+    raise ToolArgError(f"表达式包含不允许的语法：{type(node).__name__}")
+
+
+def _guard_result(result: Any) -> Any:
+    if isinstance(result, float):
+        if math.isnan(result) or math.isinf(result):
+            raise ToolArgError("结果超出可表示范围")
+    if isinstance(result, int) and abs(result) > 10**100:
+        raise ToolArgError("结果过大，超出计算器可显示范围")
+    if abs(result) > 1e300:
+        raise ToolArgError("结果过大，超出计算器可显示范围")
+    return result
+
+
+def _apply_operator(acc: Any, symbol: str, value: Any) -> Any:
+    try:
+        if symbol == "+":
+            result = acc + value
+        elif symbol == "-":
+            result = acc - value
+        elif symbol == "*":
+            result = acc * value
+        elif symbol == "/":
+            if value == 0:
+                raise ToolArgError("除数不能为 0")
+            result = acc / value
+        else:  # pragma: no cover - symbols are validated earlier
+            raise ToolArgError(f"不支持的运算符：{symbol}")
+    except OverflowError as exc:
+        raise ToolArgError("结果超出可表示范围") from exc
+    return _guard_result(result)
+
+
+def _eval_sequential(node: ast.AST) -> Any:
+    tokens: list[tuple[str, Any]] = []
+    _flatten_sequential(node, tokens)
+    acc: Any = None
+    pending: str | None = None
+    for kind, value in tokens:
+        if kind == "num":
+            if acc is None:
+                acc = value
+            elif pending is not None:
+                acc = _apply_operator(acc, pending, value)
+                pending = None
+            else:
+                raise ToolArgError("表达式语法错误：相邻数字之间缺少运算符")
+        else:
+            if acc is None or pending is not None:
+                raise ToolArgError("表达式语法错误：运算符位置无效")
+            pending = value
+    if pending is not None or acc is None:
+        raise ToolArgError("表达式不完整")
+    return _guard_result(acc)
+
+
+def safe_eval(expression: str) -> int | float:
+    """Safely evaluate with standard mathematical precedence (AST whitelist only)."""
+
+    expr = normalize_expression(expression)
+    return _eval_standard(_parse_expression(expr))
+
+
+def calculator_eval(expression: str) -> int | float:
+    """Evaluate using Windows Calculator Standard-mode (left-to-right) semantics."""
+
+    expr = normalize_expression(expression)
+    return _eval_sequential(_parse_expression(expr))
+
+
+def _format_number(value: Any) -> str:
+    """Format an expected value for humans/JSON (integer -> '90', float -> trimmed)."""
+
+    if isinstance(value, bool):
+        raise ToolArgError("不支持布尔值")
+    if isinstance(value, int):
+        return str(value)
+    number = float(value)
+    if number == 0:
+        return "0"
+    if number.is_integer() and abs(number) < 1e16:
+        return str(int(number))
+    if abs(number) >= 1e16 or abs(number) < 1e-9:
+        return f"{number:.10g}"
+    text = f"{number:.10f}".rstrip("0").rstrip(".")
+    return text or "0"
+
+
+_NUM_DISPLAY_RE = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$")
+
+
+def _clean_display(display: Any) -> str:
+    if display is None:
+        return ""
+    text = str(display).strip()
+    for bad, good in (("\u2212", "-"), ("\u2013", "-"), ("\u2014", "-"), (",", ""), (" ", ""), ("\u00a0", "")):
+        text = text.replace(bad, good)
+    return text
+
+
+def _display_matches(display: Any, expected: Any) -> bool:
+    """Compare Calculator's display text with the expected numeric value."""
+
+    text = _clean_display(display)
+    if not text or not _NUM_DISPLAY_RE.match(text):
+        return False
+    try:
+        shown = Decimal(text)
+        want = Decimal(expected) if isinstance(expected, int) else Decimal(str(float(expected)))
+    except (InvalidOperation, ValueError, TypeError):
+        return False
+    if not shown.is_finite() or not want.is_finite():
+        return False
+    diff = abs(shown - want)
+    if isinstance(expected, int):
+        return diff <= Decimal("0.000001")
+    tolerance = max(Decimal("0.000001"), abs(want) * Decimal("5e-15"))
+    return diff <= tolerance
+
+
+def _values_close(left: Any, right: Any) -> bool:
+    try:
+        return math.isclose(float(left), float(right), rel_tol=1e-9, abs_tol=1e-9)
+    except Exception:
+        return left == right
+
+
+def _expression_to_button_ids(expression: str) -> list[str] | None:
+    """Map an expression to Calculator AutomationIds for the UIA-button fallback.
+
+    Standard mode has no parenthesis buttons, so expressions containing ``(``
+    or ``)`` return ``None`` (caller retries via keyboard instead).
+    """
+
+    expr = normalize_expression(expression)
+    tokens = re.findall(r"\d+(?:\.\d+)?|\.\d+|[+\-*/()]", expr)
+    if "".join(tokens) != expr or not tokens:
+        return None
+    ids: list[str] = ["clearButton"]
+    prev: str | None = None
+    pending_neg = False
+    for token in tokens:
+        if token in ("(", ")"):
+            return None
+        if token in "+-*/":
+            unary = prev is None or prev in "+-*/"
+            if unary:
+                if token == "-":
+                    pending_neg = True
+                elif token == "+":
+                    pass
+                else:
+                    return None
+                prev = token
+                continue
+            ids.append({"+": "plusButton", "-": "minusButton", "*": "multiplyButton", "/": "divideButton"}[token])
+            prev = token
+            pending_neg = False
+            continue
+        for ch in token:
+            ids.append(f"num{ch}Button" if ch.isdigit() else "decimalSeparatorButton")
+        if pending_neg:
+            ids.append("negateButton")
+            pending_neg = False
+        prev = token
+    if prev is None or prev in "+-*/" or pending_neg:
+        return None
+    ids.append("equalButton")
+    return ids
+
+
+# ---------------------------------------------------------------------------
+# paths / files
+# ---------------------------------------------------------------------------
+
+
+def _resolve_directory(raw: Any, key: str = "path") -> str:
+    if not isinstance(raw, str):
+        raise ToolArgError(f"缺少必填参数 {key}（目录的绝对路径字符串）")
+    text = raw.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    if not text:
+        raise ToolArgError(f"参数 {key} 不能为空")
+    if len(text) > 1024:
+        raise ToolArgError(f"参数 {key} 过长")
+    if not os.path.isabs(text):
+        raise ToolArgError(f"{key} 必须是绝对路径：{raw!r}")
+    try:
+        path = os.path.normpath(os.path.abspath(text))
+    except (OSError, ValueError) as exc:
+        raise ToolArgError(f"路径无效：{raw!r}（{exc}）") from exc
+    if not os.path.exists(path):
+        raise ToolArgError(f"路径不存在：{path}")
+    if not os.path.isdir(path):
+        raise ToolArgError(f"路径不是目录：{path}")
+    return path
+
+
+def _normalize_extension(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ToolArgError(f"参数 extension 必须是字符串（如 .py）或 null，收到：{type(value).__name__}")
+    text = value.strip()
+    if not text:
+        return None
+    text = text.replace("\\", "/")
+    if "/" in text or ":" in text or "*" in text[1:]:
+        raise ToolArgError(f"参数 extension 只能是扩展名（如 .py），不能包含路径或通配符：{value!r}")
+    if text.startswith("*"):
+        text = text[1:]
+    if not text.startswith("."):
+        text = "." + text
+    if len(text) < 2 or len(text) > 32 or text == ".":
+        raise ToolArgError(f"参数 extension 无效：{value!r}（示例：.py）")
+    return text.casefold()
+
+
+def _scan_directory(path: str, extension: str | None) -> list[str]:
+    try:
+        entries = list(os.scandir(path))
+    except OSError as exc:
+        raise ToolArgError(f"读取目录失败：{path}（{exc}）") from exc
+    names: list[str] = []
+    for entry in entries:
+        try:
+            if not entry.is_file():
+                continue
+        except OSError:
+            continue
+        name = entry.name
+        if extension is not None and not name.casefold().endswith(extension):
+            continue
+        names.append(name)
+    names.sort(key=lambda item: (item.casefold(), item))
+    return names
+
+
+def _resolve_wechat_launch() -> tuple[str, str] | None:
+    """Locate a WeChat executable or Start Menu shortcut (``("exe"|"lnk", path)``)."""
+
+    roots = [
+        os.environ.get("ProgramFiles"),
+        os.environ.get("ProgramFiles(x86)"),
+        os.environ.get("LOCALAPPDATA"),
+        os.environ.get("APPDATA"),
+    ]
+    relatives = [
+        r"Tencent\WeChat\WeChat.exe",
+        r"Tencent\Weixin\Weixin.exe",
+        r"Tencent\WeChat\WeChat.exe",
+        r"Programs\WeChat\WeChat.exe",
+    ]
+    seen: set[str] = set()
+    for root in roots:
+        if not root:
+            continue
+        for rel in relatives:
+            candidate = os.path.join(root, rel)
+            key = candidate.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            if os.path.isfile(candidate):
+                return ("exe", candidate)
+    menu_roots = [
+        os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs"),
+        os.path.join(os.environ.get("ProgramData", ""), r"Microsoft\Windows\Start Menu\Programs"),
+    ]
+    for base in menu_roots:
+        if not base or not os.path.isdir(base):
+            continue
+        for dirpath, _dirnames, filenames in os.walk(base):
+            for filename in filenames:
+                if not filename.casefold().endswith(".lnk"):
+                    continue
+                folded = filename.casefold()
+                if any(token in folded for token in ("微信", "wechat", "weixin")):
+                    return ("lnk", os.path.join(dirpath, filename))
+    return None
+
+
+def _app_matches(key: str, window: dict, process_name: str = "") -> bool:
+    """Classify a visible window as calculator / explorer / wechat."""
+
+    title = str(window.get("title") or "")
+    folded = title.casefold()
+    class_name = str(window.get("class_name") or "")
+    pname = (process_name or "").casefold()
+    if key == "calculator":
+        if pname in ("calculatorapp.exe", "calculator.exe", "calc.exe"):
+            return True
+        if ("计算器" in title or "calculator" in folded) and class_name not in _BROWSER_CLASSES:
+            return True
+        return False
+    if key == "explorer":
+        if class_name in ("CabinetWClass", "ExploreWClass"):
+            return True
+        if class_name in _SHELL_CLASSES or class_name in _BROWSER_CLASSES:
+            return False
+        return "文件资源管理器" in title or "file explorer" in folded
+    if key == "wechat":
+        if pname in ("wechat.exe", "weixin.exe"):
+            return True
+        if class_name in ("WeChatMainWndForPC", "WeChatLoginWndForPC"):
+            return True
+        if class_name in _BROWSER_CLASSES or class_name in _SHELL_CLASSES or class_name in (
+            "CabinetWClass",
+            "ExploreWClass",
+            "ApplicationFrameWindow",
+        ):
+            return False
+        return "微信" in title or "wechat" in folded or "weixin" in folded
+    return False
+
+
+def normalize_app(value: Any) -> str:
+    """Map app names / aliases / executable names to calculator|explorer|wechat."""
+
+    if not isinstance(value, str) or not value.strip():
+        raise ToolArgError("app 必须是非空字符串，如：计算器 / 文件资源管理器 / 微信")
+    raw = value.strip().strip("\"'")
+    if len(raw) > 80:
+        raise ToolArgError("app 名称过长")
+    key = raw.casefold()
+    for ch in (" ", "_", "-", "\t"):
+        key = key.replace(ch, "")
+    if key in _APP_ALIASES:
+        return _APP_ALIASES[key]
+    if key.endswith(".exe"):
+        stripped = key[: -len(".exe")]
+        if stripped in _APP_ALIASES:
+            return _APP_ALIASES[stripped]
+        if stripped in ("calculatorapp", "calculator", "calc"):
+            return "calculator"
+        if stripped in ("wechat", "weixin"):
+            return "wechat"
+        if stripped in ("explorer",):
+            return "explorer"
+    raise ToolArgError(
+        f"不支持的应用：{value!r}；只支持 计算器（calculator/calc）、文件资源管理器（explorer）、微信（WeChat/Weixin）"
+    )
+
+
+# ---------------------------------------------------------------------------
+# atexit safety net: close windows this process still owns on normal exit
+# ---------------------------------------------------------------------------
+
+_LIVE_TOOLBOXES: "weakref.WeakSet[ToolBox]" = weakref.WeakSet()
+_ATEXIT_LOCK = threading.Lock()
+_ATEXIT_REGISTERED = False
+
+
+def _cleanup_at_exit() -> None:
+    try:
+        boxes = list(_LIVE_TOOLBOXES)
+    except Exception:
+        return
+    for box in boxes:
+        try:
+            if box.owned_hwnds:
+                box.cleanup()
+        except BaseException:  # noqa: BLE001 - never raise during interpreter shutdown
+            pass
+
+
+def _register_atexit(box: "ToolBox") -> None:
+    global _ATEXIT_REGISTERED
+    try:
+        _LIVE_TOOLBOXES.add(box)
+        with _ATEXIT_LOCK:
+            if not _ATEXIT_REGISTERED:
+                atexit.register(_cleanup_at_exit)
+                _ATEXIT_REGISTERED = True
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# ToolBox
+# ---------------------------------------------------------------------------
+
+
+class ToolBox:
+    """Deterministic Windows tools for the Luozi v2 planner.
+
+    ``owned_hwnds`` holds every window this instance launched or adopted
+    (calculator / explorer / wechat).  ``cleanup()`` only ever closes those
+    owned windows; it never touches unrelated applications (DSH, Notepad, ...).
+    """
+
+    def __init__(self, *, trace_dir: Any = None) -> None:
+        self.trace_dir: Path | None = None
+        if trace_dir not in (None, ""):
+            try:
+                self.trace_dir = Path(trace_dir)
+            except Exception:
+                self.trace_dir = None
+        self.owned_hwnds: set[int] = set()
+        self._owned_apps: dict[int, str] = {}
+        self._lock = threading.RLock()
+        self._trace_lock = threading.Lock()
+        _register_atexit(self)
+
+    # ------------------------------------------------------------------ API
+
+    def execute(self, name: str, args: dict | None = None) -> dict:
+        """Execute one tool and return the unified result dict (never raises)."""
+
+        started = time.perf_counter()
+        tool_name = name.strip() if isinstance(name, str) else name
+        try:
+            if not isinstance(name, str) or not name.strip():
+                result = _result(False, False, "缺少工具名称", {"tool": None}, "name 必须是非空字符串")
+            else:
+                tool = tool_name
+                handler = _TOOL_HANDLERS.get(tool)  # type: ignore[arg-type]
+                if handler is None:
+                    message = f"未知工具：{tool}；可用工具：{', '.join(TOOL_NAMES)}"
+                    result = _result(False, False, message, {"tool": tool, "available": list(TOOL_NAMES)}, message)
+                elif args is not None and not isinstance(args, dict):
+                    message = f"参数必须是 JSON 对象（dict），收到：{type(args).__name__}"
+                    result = _result(False, False, message, {"tool": tool}, message)
+                else:
+                    with self._lock:
+                        raw_result = getattr(self, handler)(dict(args or {}))
+                    if (
+                        not isinstance(raw_result, dict)
+                        or "ok" not in raw_result
+                        or "verified" not in raw_result
+                        or "summary" not in raw_result
+                    ):
+                        message = f"工具 {tool} 返回了无效的结果结构"
+                        result = _result(False, False, message, {"tool": tool}, message)
+                    else:
+                        ok = bool(raw_result.get("ok"))
+                        verified = bool(raw_result.get("verified")) and ok
+                        data = raw_result.get("data")
+                        error = raw_result.get("error")
+                        summary = str(raw_result.get("summary") or "")
+                        if not ok and not error:
+                            error = summary or "工具执行失败"
+                        if ok:
+                            error = None
+                        result = {
+                            "ok": ok,
+                            "verified": verified,
+                            "summary": summary or (str(error) if error else ("完成" if ok else "失败")),
+                            "data": data if isinstance(data, dict) else {},
+                            "error": error if not ok else None,
+                        }
+        except ToolArgError as exc:
+            message = f"参数错误：{exc}"
+            result = _result(False, False, message, {"tool": tool_name if isinstance(tool_name, str) else None}, str(exc))
+        except W.WinHelpError as exc:
+            message = f"Windows 工具失败：{exc}"
+            result = _result(False, False, message, {"tool": tool_name if isinstance(tool_name, str) else None}, str(exc))
+        except Exception as exc:  # noqa: BLE001 - tools never leak exceptions to the planner
+            message = f"工具执行失败：{type(exc).__name__}: {exc}"
+            result = _result(
+                False,
+                False,
+                message,
+                {"tool": tool_name if isinstance(tool_name, str) else None},
+                f"{type(exc).__name__}: {exc}",
+            )
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        self._trace(name, args, result, elapsed_ms)
+        return result
+
+    def observe(self, *, max_chars: int = DEFAULT_MAX_CHARS) -> dict:
+        """Read-only observation: foreground window, visible windows, foreground UIA text.
+
+        Never changes the desktop.  UIA text is truncated to ``max_chars`` and
+        passed through :func:`redact_sensitive`; password controls are skipped
+        by the extractor.  A UIA failure does not raise: ``uia`` is ``""`` and
+        ``uia_error`` explains why.
+        """
+
+        try:
+            limit = max(0, min(int(max_chars), MAX_MAX_CHARS))
+        except Exception:
+            limit = DEFAULT_MAX_CHARS
+        with self._lock:
+            state = self._collect_state(limit)
+        summary = self._state_summary(state)
+        return {
+            "ok": True,
+            "summary": summary,
+            "foreground": state["foreground"],
+            "windows": state["windows"],
+            "uia": state["uia"],
+            "uia_ok": state["uia_ok"],
+            "uia_error": state["uia_error"],
+            "max_chars": limit,
+            "ts": time.time(),
+        }
+
+    def cleanup(self, apps: list[str] | None = None) -> dict:
+        """Close windows owned by this instance (calculator / explorer / wechat).
+
+        Only hwnds recorded in ``owned_hwnds`` are eligible - pre-existing user
+        windows and unrelated apps are never closed.  ``apps=None`` cleans all
+        owned app types; otherwise only the listed ones (aliases accepted).
+        """
+
+        started = time.perf_counter()
+        try:
+            if apps is not None and (not isinstance(apps, (list, tuple, set))):
+                raise ToolArgError("apps 必须是应用名列表或 null")
+            with self._lock:
+                self._prune_owned()
+                keys: list[str] = []
+                if apps is None:
+                    for key in self._owned_apps.values():
+                        if key not in keys:
+                            keys.append(key)
+                    order = {"calculator": 0, "explorer": 1, "wechat": 2}
+                    keys.sort(key=lambda item: order.get(item, 9))
+                else:
+                    for item in apps:
+                        key = normalize_app(item)
+                        if key not in keys:
+                            keys.append(key)
+                all_closed: list[dict] = []
+                all_remaining: list[dict] = []
+                per_app: dict[str, dict] = {}
+                for key in keys:
+                    has_owned = any(app == key for app in self._owned_apps.values())
+                    if not has_owned:
+                        per_app[key] = {"ok": True, "closed": [], "remaining": []}
+                        continue
+                    result = self._close_app(key, owned_only=True, force=True)
+                    closed = list(result["data"].get("closed") or [])
+                    remaining = list(result["data"].get("remaining") or [])
+                    per_app[key] = {"ok": bool(result["ok"]), "closed": closed, "remaining": remaining}
+                    all_closed.extend(closed)
+                    all_remaining.extend(remaining)
+                verified = len(all_remaining) == 0
+                data = {"apps": keys, "closed": all_closed, "remaining": all_remaining, "results": per_app}
+                if verified:
+                    if all_closed:
+                        summary = f"已清理本实例拥有的窗口 {len(all_closed)} 个（hwnd={', '.join(str(c['hwnd']) for c in all_closed)}）；无残留"
+                    else:
+                        summary = "没有需要清理的本实例窗口（未关闭任何其它窗口）"
+                    result = _result(True, True, summary, data)
+                else:
+                    message = f"清理后仍有 {len(all_remaining)} 个本实例窗口残留（hwnd={', '.join(str(c['hwnd']) for c in all_remaining)}）"
+                    result = _result(False, False, message, data, message)
+        except ToolArgError as exc:
+            message = f"参数错误：{exc}"
+            result = _result(False, False, message, {"apps": apps if isinstance(apps, list) else None}, str(exc))
+        except Exception as exc:  # noqa: BLE001
+            message = f"清理失败：{type(exc).__name__}: {exc}"
+            result = _result(False, False, message, {}, f"{type(exc).__name__}: {exc}")
+        self._trace("cleanup", {"apps": apps}, result, (time.perf_counter() - started) * 1000.0)
+        return result
+
+    # -------------------------------------------------------------- internals
+
+    def _trace(self, name: Any, args: Any, result: dict, elapsed_ms: float) -> None:
+        if self.trace_dir is None:
+            return
+        try:
+            self.trace_dir.mkdir(parents=True, exist_ok=True)
+            record = {
+                "ts": _dt.datetime.now().isoformat(timespec="milliseconds"),
+                "tool": str(name),
+                "args": _sanitize_for_trace(args if isinstance(args, dict) else {}),
+                "ok": bool(result.get("ok")),
+                "verified": bool(result.get("verified")),
+                "summary": redact_sensitive(str(result.get("summary") or ""))[:500],
+                "error": redact_sensitive(str(result.get("error")))[:500] if result.get("error") else None,
+                "elapsed_ms": int(elapsed_ms),
+            }
+            line = json.dumps(record, ensure_ascii=False)
+            with self._trace_lock:
+                with open(self.trace_dir / "tools_trace.jsonl", "a", encoding="utf-8") as handle:
+                    handle.write(line + "\n")
+        except Exception:
+            pass
+
+    def _collect_state(self, max_chars: int) -> dict:
+        windows_full = W.list_windows()
+        fg = W.foreground_window()
+        fg_brief = {
+            "hwnd": int(fg.get("hwnd") or 0),
+            "title": str(fg.get("title") or ""),
+            "pid": int(fg.get("pid") or 0),
+        }
+        windows = [
+            {
+                "hwnd": int(w["hwnd"]),
+                "title": str(w.get("title") or ""),
+                "pid": int(w.get("pid") or 0),
+                "bounds": w.get("bounds") or {"x": 0, "y": 0, "width": 0, "height": 0},
+                "is_foreground": bool(w.get("is_foreground")),
+            }
+            for w in windows_full
+        ]
+        uia = ""
+        uia_ok = False
+        uia_error: str | None = None
+        if fg_brief["hwnd"] and max_chars > 0:
+            try:
+                uia = W.uia_read_text(fg_brief["hwnd"], max_chars=max_chars, timeout=UIA_READ_TIMEOUT)
+                uia = redact_sensitive(uia)
+                uia_ok = True
+            except Exception as exc:  # noqa: BLE001 - observation degrades gracefully
+                uia_error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+        return {
+            "foreground": fg_brief,
+            "windows": windows,
+            "uia": uia,
+            "uia_ok": uia_ok,
+            "uia_error": uia_error,
+        }
+
+    @staticmethod
+    def _state_summary(state: dict) -> str:
+        fg = state["foreground"]
+        title = fg.get("title") or "（无标题）"
+        text = f"前台窗口：{title}（hwnd={fg.get('hwnd', 0)}，pid={fg.get('pid', 0)}）；可见窗口 {len(state['windows'])} 个"
+        if state.get("uia_ok"):
+            text += f"；已读取前台 UIA 文本 {len(state.get('uia') or '')} 字"
+        else:
+            text += "；前台 UIA 文本不可用"
+            if state.get("uia_error"):
+                text += f"（{state['uia_error']}）"
+        return text
+
+    def _prune_owned(self) -> None:
+        for hwnd in list(self.owned_hwnds):
+            if not (W.is_window(hwnd) and W.is_window_visible(hwnd)):
+                self.owned_hwnds.discard(hwnd)
+                self._owned_apps.pop(hwnd, None)
+        for hwnd in list(self._owned_apps):
+            if hwnd not in self.owned_hwnds:
+                self._owned_apps.pop(hwnd, None)
+
+    def _adopt_owned(self, hwnd: int, key: str) -> None:
+        handle = int(hwnd)
+        self.owned_hwnds.add(handle)
+        self._owned_apps[handle] = key
+
+    def _app_windows(self, key: str, windows: list[dict] | None = None) -> list[dict]:
+        wins = windows if windows is not None else W.list_windows()
+        pnames: dict[int, str] = {}
+        out: list[dict] = []
+        for window in wins:
+            pid = int(window.get("pid") or 0)
+            if pid not in pnames:
+                pnames[pid] = W.process_name(pid)
+            if _app_matches(key, window, pnames[pid]):
+                out.append(window)
+        return out
+
+    def _launch_app(self, key: str) -> None:
+        if key == "calculator":
+            try:
+                W.spawn_detached(["calc.exe"])
+            except Exception as first:
+                try:
+                    os.startfile("calc.exe")  # type: ignore[attr-defined]
+                except Exception as second:
+                    raise W.WinHelpError(f"启动计算器失败：{first}；备用方式也失败：{second}") from second
+            return
+        if key == "explorer":
+            try:
+                W.spawn_detached(["explorer.exe"])
+            except Exception as first:
+                try:
+                    W.spawn_detached(["explorer.exe"], cwd=os.environ.get("WINDIR"))
+                except Exception as second:
+                    raise W.WinHelpError(f"启动文件资源管理器失败：{first}；备用方式也失败：{second}") from second
+            return
+        if key == "wechat":
+            target = _resolve_wechat_launch()
+            if target is None:
+                raise W.WinHelpError(
+                    "未找到微信可执行文件或开始菜单快捷方式（已检查常见安装目录与开始菜单）；无法启动微信"
+                )
+            kind, path = target
+            if kind == "exe":
+                W.spawn_detached([path], cwd=os.path.dirname(path))
+            else:
+                os.startfile(path)  # type: ignore[attr-defined]
+            return
+        raise ToolArgError(f"不支持的应用：{key!r}")
+
+    def _open_app(self, key: str, timeout: float = 12.0) -> dict:
+        """Launch or focus ``key``; returns a dict shaped like a tool result."""
+
+        label = _APP_LABELS[key]
+        before = W.list_windows()
+        before_ids = {int(w["hwnd"]) for w in before}
+        existing = self._app_windows(key, before)
+        if existing:
+            target = existing[0]
+            hwnd = int(target["hwnd"])
+            focus_ok = W.foreground_hwnd() == hwnd or W.focus_window(hwnd, 2.5)
+            fresh = W.window_info(hwnd)
+            window = {"hwnd": hwnd, "title": str(fresh.get("title") or target.get("title") or "")}
+            data = {"app": key, "window": window, "already_running": True, "foreground": bool(focus_ok)}
+            if focus_ok:
+                self._adopt_owned(hwnd, key)
+                summary = f"{label}已在运行，已聚焦窗口「{window['title']}」（hwnd={hwnd}）"
+                return {"ok": True, "verified": True, "summary": summary, "data": data, "error": None}
+            message = f"找到{label}窗口「{window['title']}」但未能切到前台（hwnd={hwnd}）"
+            return {"ok": False, "verified": False, "summary": message, "data": data, "error": message}
+
+        try:
+            self._launch_app(key)
+        except Exception as exc:  # noqa: BLE001
+            message = f"启动{label}失败：{exc}"
+            data = {"app": key, "window": None, "already_running": False}
+            return {"ok": False, "verified": False, "summary": message, "data": data, "error": str(exc)}
+
+        deadline = time.monotonic() + max(1.0, float(timeout))
+        target: dict | None = None
+        while time.monotonic() < deadline:
+            now = W.list_windows()
+            matches = self._app_windows(key, now)
+            if matches:
+                new = [w for w in matches if int(w["hwnd"]) not in before_ids]
+                fg_hwnd = W.foreground_hwnd()
+                pool = new or matches
+                target = next((w for w in pool if int(w["hwnd"]) == fg_hwnd), pool[0])
+                break
+            time.sleep(0.15)
+        if target is None:
+            message = f"已尝试启动{label}，但在 {timeout:g} 秒内未发现其窗口"
+            data = {"app": key, "window": None, "already_running": False}
+            return {"ok": False, "verified": False, "summary": message, "data": data, "error": message}
+        hwnd = int(target["hwnd"])
+        # We launched it: record ownership even if focus verification fails so cleanup can close it.
+        self._adopt_owned(hwnd, key)
+        focus_ok = W.wait_foreground(hwnd, 3.0) or W.focus_window(hwnd, 2.0)
+        time.sleep(0.2)
+        if not (W.is_window(hwnd) and W.is_window_visible(hwnd)):
+            self.owned_hwnds.discard(hwnd)
+            self._owned_apps.pop(hwnd, None)
+            message = f"已启动{label}，但窗口在验证前消失"
+            return {
+                "ok": False,
+                "verified": False,
+                "summary": message,
+                "data": {"app": key, "window": None, "already_running": False},
+                "error": message,
+            }
+        fresh = W.window_info(hwnd)
+        window = {"hwnd": hwnd, "title": str(fresh.get("title") or "")}
+        data = {"app": key, "window": window, "already_running": False, "foreground": bool(focus_ok)}
+        if focus_ok:
+            summary = f"已启动{label}并验证前台窗口「{window['title']}」（hwnd={hwnd}）"
+            return {"ok": True, "verified": True, "summary": summary, "data": data, "error": None}
+        message = f"已启动{label}窗口「{window['title']}」但未能切到前台（hwnd={hwnd}）"
+        return {"ok": False, "verified": False, "summary": message, "data": data, "error": message}
+
+    # ----------------------------------------------------------- close app
+
+    def _wait_gone(self, in_scope: Any, timeout: float) -> bool:
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        while True:
+            if not in_scope():
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.08)
+
+    def _force_kill_processes(self, key: str) -> list[dict]:
+        if key == "calculator":
+            target_names = {"calculatorapp.exe", "calculator.exe", "calc.exe"}
+        elif key == "wechat":
+            target_names = {"wechat.exe", "weixin.exe"}
+        else:
+            # explorer.exe is the Windows shell: never terminate it.
+            return []
+        killed: list[dict] = []
+        for proc in W.list_processes():
+            name = str(proc.get("name") or "")
+            if name.casefold() in target_names:
+                if W.terminate_process(int(proc["pid"])):
+                    killed.append({"pid": int(proc["pid"]), "name": name})
+        return killed
+
+    def _close_app(self, key: str, *, owned_only: bool, force: bool, wait: float = 3.0) -> dict:
+        label = _APP_LABELS[key]
+        self._prune_owned()
+        owned_scope = {hwnd for hwnd, app in self._owned_apps.items() if app == key}
+        if owned_only:
+            initial: list[dict] = []
+            for hwnd in sorted(owned_scope):
+                if W.is_window(hwnd) and W.is_window_visible(hwnd):
+                    initial.append({"hwnd": int(hwnd), "title": W.window_title(hwnd)})
+        else:
+            initial = [
+                {"hwnd": int(w["hwnd"]), "title": str(w.get("title") or "")} for w in self._app_windows(key)
+            ]
+        initial_ids = [c["hwnd"] for c in initial]
+        initial_set = set(initial_ids)
+        others = [w for w in self._app_windows(key) if int(w["hwnd"]) not in initial_set] if owned_only else []
+
+        def in_scope() -> list[int]:
+            return [h for h in initial_ids if W.is_window(h) and W.is_window_visible(h)]
+
+        killed: list[dict] = []
+        if initial_ids:
+            for hwnd in in_scope():
+                W.post_close(hwnd)
+            self._wait_gone(in_scope, wait)
+            remaining_now = in_scope()
+            if remaining_now:
+                for hwnd in remaining_now:
+                    W.post_close(hwnd)
+                    time.sleep(0.04)
+                self._wait_gone(in_scope, 2.0)
+            remaining_now = in_scope()
+            if remaining_now:
+                for hwnd in remaining_now:
+                    W.uia_close_window(hwnd, timeout=2.0)
+                self._wait_gone(in_scope, 1.5)
+            remaining_now = in_scope()
+            if remaining_now and force and key in ("calculator", "wechat"):
+                killed = self._force_kill_processes(key)
+                self._wait_gone(in_scope, 2.0)
+
+        remaining_ids = set(in_scope())
+        remaining = [
+            {"hwnd": c["hwnd"], "title": W.window_title(c["hwnd"]) or c["title"]}
+            for c in initial
+            if c["hwnd"] in remaining_ids
+        ]
+        closed = [{"hwnd": c["hwnd"], "title": c["title"]} for c in initial if c["hwnd"] not in remaining_ids]
+        for item in closed:
+            self.owned_hwnds.discard(item["hwnd"])
+            self._owned_apps.pop(item["hwnd"], None)
+        self._prune_owned()
+        verified = len(remaining) == 0
+        other_note = f"；保留 {len(others)} 个非本实例的{label}窗口" if others else ""
+        data = {
+            "app": key,
+            "owned_only": bool(owned_only),
+            "force": bool(force),
+            "closed": closed,
+            "remaining": remaining,
+            "other_windows": len(others),
+            "killed_processes": killed,
+        }
+        if not initial:
+            scope = "本实例拥有的" if owned_only else ""
+            summary = f"未发现{scope}{label}窗口（已是关闭状态）" + other_note
+            return {"ok": True, "verified": True, "summary": summary, "data": data, "error": None}
+        if verified:
+            summary = (
+                f"已关闭{label}窗口 {len(closed)} 个（hwnd={', '.join(str(c['hwnd']) for c in closed)}）；"
+                f"验证无残留可见窗口" + other_note
+            )
+            return {"ok": True, "verified": True, "summary": summary, "data": data, "error": None}
+        if key == "explorer":
+            hint = "（不会终止 explorer.exe 外壳进程；可稍后重试或手动关闭该窗口）"
+        elif force:
+            hint = "（已尝试结束进程但仍残留）"
+        else:
+            hint = "（可尝试 force=true 结束进程）"
+        summary = (
+            f"已关闭 {len(closed)} 个{label}窗口，仍有 {len(remaining)} 个残留"
+            f"（hwnd={', '.join(str(c['hwnd']) for c in remaining)}）{hint}"
+        )
+        return {
+            "ok": False,
+            "verified": False,
+            "summary": summary,
+            "data": data,
+            "error": f"仍有 {len(remaining)} 个{label}窗口未关闭{hint}",
+        }
+
+    # ----------------------------------------------------------- tool: state
+
+    def _tool_get_state(self, args: dict) -> dict:
+        limit = _get_int(args, "max_chars", DEFAULT_MAX_CHARS, 0, MAX_MAX_CHARS)
+        state = self._collect_state(limit)
+        fg = state["foreground"]
+        verified = bool(fg.get("hwnd") and W.is_window(int(fg["hwnd"])))
+        data = {
+            "foreground": fg,
+            "windows": state["windows"],
+            "uia": state["uia"],
+            "uia_ok": state["uia_ok"],
+            "uia_error": state["uia_error"],
+        }
+        return _result(True, verified, self._state_summary(state), data)
+
+    def _tool_list_windows(self, args: dict) -> dict:
+        windows = W.list_windows()
+        brief = [
+            {
+                "hwnd": int(w["hwnd"]),
+                "title": str(w.get("title") or ""),
+                "pid": int(w.get("pid") or 0),
+                "bounds": w.get("bounds") or {"x": 0, "y": 0, "width": 0, "height": 0},
+                "is_foreground": bool(w.get("is_foreground")),
+            }
+            for w in windows
+        ]
+        titles = "；".join(w["title"] for w in brief[:6])
+        summary = f"当前可见窗口 {len(brief)} 个" + (f"：{titles}" if titles else "")
+        return _result(True, True, summary, {"windows": brief})
+
+    def _tool_read_window(self, args: dict) -> dict:
+        target = _window_ref(args, "target")
+        limit = _get_int(args, "max_chars", DEFAULT_MAX_CHARS, 0, MAX_MAX_CHARS)
+        window = W.find_window(target)
+        if window is None:
+            message = "未找到前台窗口" if target is None else f"未找到标题匹配 {target!r} 的可见窗口"
+            return _result(False, False, message, {"target": target, "text": ""}, message)
+        hwnd = int(window["hwnd"])
+        title = str(window.get("title") or "")
+        try:
+            text = W.uia_read_text(hwnd, max_chars=limit, timeout=UIA_READ_TIMEOUT)
+        except Exception as exc:  # noqa: BLE001
+            message = f"读取窗口「{title}」UIA 文本失败：{exc}"
+            return _result(False, False, message, {"hwnd": hwnd, "title": title, "text": ""}, str(exc))
+        text = redact_sensitive(text)
+        data = {
+            "hwnd": hwnd,
+            "title": title,
+            "text": text,
+            "chars": len(text),
+            "truncated": bool(limit > 0 and len(text) >= limit),
+        }
+        return _result(True, True, f"已读取窗口「{title}」（hwnd={hwnd}）的 UIA 文本 {len(text)} 字", data)
+
+    # ----------------------------------------------------------- tool: apps
+
+    def _tool_open_app(self, args: dict) -> dict:
+        key = normalize_app(args.get("app"))
+        timeout = _get_int(args, "timeout", 12, 1, 60)
+        result = self._open_app(key, timeout=float(timeout))
+        return _result(result["ok"], result["verified"], result["summary"], result["data"], result["error"])
+
+    def _tool_close_app(self, args: dict) -> dict:
+        key = normalize_app(args.get("app"))
+        default_owned = key == "explorer"
+        owned_only = _get_bool(args, "owned_only", default_owned)
+        force = _get_bool(args, "force", False)
+        result = self._close_app(key, owned_only=owned_only, force=force)
+        return _result(result["ok"], result["verified"], result["summary"], result["data"], result["error"])
+
+    # ------------------------------------------------------- tool: calculator
+
+    def _calc_read_stable(self, hwnd: int, expected_value: Any, timeout: float = 3.5) -> tuple[dict, bool]:
+        """Poll the Calculator UIA display until it matches or settles."""
+
+        empty = {"expression": "", "results": "", "output": "", "text_container": "", "display": ""}
+        deadline = time.monotonic() + max(0.5, float(timeout))
+        last: dict | None = None
+        last_display: str | None = None
+        stable_since: float | None = None
+        while time.monotonic() < deadline:
+            try:
+                state = W.uia_read_calc(hwnd, timeout=2.5)
+            except W.UiaBusyError:
+                time.sleep(0.15)
+                continue
+            except W.UiaTimeoutError:
+                break
+            except W.UiaError:
+                time.sleep(0.15)
+                continue
+            display = str(state.get("display") or "")
+            if _display_matches(display, expected_value):
+                return state, True
+            if display and display == last_display:
+                if stable_since is None:
+                    stable_since = time.monotonic()
+                elif time.monotonic() - stable_since >= 0.5:
+                    return state, False
+            else:
+                last_display = display
+                stable_since = None
+            last = state
+            time.sleep(0.12)
+        if last is not None:
+            return last, _display_matches(str(last.get("display") or ""), expected_value)
+        try:
+            state = W.uia_read_calc(hwnd, timeout=2.0)
+        except Exception:  # noqa: BLE001
+            state = dict(empty)
+        return state, _display_matches(str(state.get("display") or ""), expected_value)
+
+    def _calc_attempt_keyboard(self, hwnd: int, expr: str, expected_value: Any) -> tuple[dict, bool, str]:
+        empty = {"expression": "", "results": "", "output": "", "text_container": "", "display": ""}
+        if W.foreground_hwnd() != int(hwnd):
+            if not W.focus_window(int(hwnd), 2.5):
+                return dict(empty), False, "未能将计算器窗口切到前台"
+        try:
+            W.send_key_combo("escape", settle=0.02)
+        except Exception as exc:  # noqa: BLE001
+            return dict(empty), False, f"发送 Esc 失败：{exc}"
+        time.sleep(0.22)
+        cleared = False
+        try:
+            cleared_state = W.uia_read_calc(hwnd, timeout=2.5)
+            cleared = str(cleared_state.get("display") or "").strip() in ("0", "")
+        except Exception:  # noqa: BLE001
+            cleared = False
+        if not cleared:
+            try:
+                W.uia_invoke_ids(hwnd, ["clearButton"], timeout=4.0)
+                time.sleep(0.25)
+                cleared_state = W.uia_read_calc(hwnd, timeout=2.5)
+                cleared = str(cleared_state.get("display") or "").strip() in ("0", "")
+            except Exception:  # noqa: BLE001
+                pass
+        if W.foreground_hwnd() != int(hwnd):
+            W.focus_window(int(hwnd), 2.0)
+        try:
+            W.send_text(expr, interval=0.035)
+            time.sleep(0.18)
+            W.send_key_combo("enter", settle=0.02)
+        except Exception as exc:  # noqa: BLE001
+            return dict(empty), False, f"发送表达式按键失败：{exc}"
+        state, matched = self._calc_read_stable(hwnd, expected_value, timeout=3.5)
+        ui_expr = str(state.get("expression") or "")
+        ui_done = "=" in ui_expr or "＝" in ui_expr
+        note = ("cleared" if cleared else "clear_unconfirmed") + ("" if ui_done else ";no_equals_in_ui")
+        return state, bool(matched and ui_done), note
+
+    def _calc_attempt_buttons(self, hwnd: int, expr: str, expected_value: Any) -> tuple[dict, bool, str] | None:
+        ids = _expression_to_button_ids(expr)
+        if ids is None:
+            return None
+        empty = {"expression": "", "results": "", "output": "", "text_container": "", "display": ""}
+        if W.foreground_hwnd() != int(hwnd):
+            W.focus_window(int(hwnd), 2.0)
+        try:
+            results = W.uia_invoke_ids(hwnd, ids, timeout=20.0)
+        except Exception as exc:  # noqa: BLE001
+            return dict(empty), False, f"UIA 按钮操作失败：{exc}"
+        failed = [str(r.get("id")) for r in results if not r.get("ok")]
+        time.sleep(0.25)
+        state, matched = self._calc_read_stable(hwnd, expected_value, timeout=3.5)
+        ui_expr = str(state.get("expression") or "")
+        ui_done = "=" in ui_expr or "＝" in ui_expr
+        note = "" if not failed else "button_failures:" + ",".join(failed[:4])
+        return state, bool(matched and ui_done and not failed), note
+
+    def _tool_calculator_compute(self, args: dict) -> dict:
+        if "expression" not in args or args.get("expression") is None:
+            raise ToolArgError("缺少必填参数 expression（字符串表达式，如 25*4-10）")
+        raw_expression = args.get("expression")
+        expr = normalize_expression(raw_expression)
+        tree = _parse_expression(expr)
+        expected_calc = _eval_sequential(tree)
+        expected_math = _eval_standard(tree)
+        expected_str = _format_number(expected_calc)
+        math_str = _format_number(expected_math)
+        precedence_sensitive = not _values_close(expected_calc, expected_math)
+        keep_open = _get_bool(args, "keep_open", True)
+
+        opened = self._open_app("calculator", timeout=12.0)
+        window = opened["data"].get("window") if isinstance(opened.get("data"), dict) else None
+        if not opened.get("ok") or not window:
+            message = f"无法启动或聚焦计算器：{opened.get('error') or opened.get('summary')}"
+            data = {"expression": expr, "expected": expected_str, "expected_math": math_str, "display": "", "window": None}
+            return _result(False, False, message, data, message)
+        hwnd = int(window["hwnd"])
+
+        attempts: list[dict] = []
+        state: dict = {"expression": "", "results": "", "output": "", "text_container": "", "display": ""}
+        method = ""
+        ok_calc = False
+
+        state, good, note = self._calc_attempt_keyboard(hwnd, expr, expected_calc)
+        attempts.append(
+            {
+                "method": "keyboard",
+                "display": str(state.get("display") or ""),
+                "ui_expression": str(state.get("expression") or ""),
+                "ok": bool(good),
+                "note": note,
+            }
+        )
+        if good:
+            ok_calc = True
+            method = "keyboard"
+        else:
+            fallback = self._calc_attempt_buttons(hwnd, expr, expected_calc)
+            if fallback is None:
+                fallback = self._calc_attempt_keyboard(hwnd, expr, expected_calc)
+                fb_method = "keyboard_retry"
+            else:
+                fb_method = "uia_buttons"
+            fb_state, fb_good, fb_note = fallback
+            attempts.append(
+                {
+                    "method": fb_method,
+                    "display": str(fb_state.get("display") or ""),
+                    "ui_expression": str(fb_state.get("expression") or ""),
+                    "ok": bool(fb_good),
+                    "note": fb_note,
+                }
+            )
+            if fb_good or fb_state.get("display") or fb_state.get("expression"):
+                state = fb_state
+            if fb_good:
+                ok_calc = True
+                method = fb_method
+
+        display = str(state.get("display") or "")
+        ui_expression = str(state.get("expression") or "")
+        ui_results = str(state.get("results") or "")
+        still_alive = bool(W.is_window(hwnd) and W.is_window_visible(hwnd))
+        title = W.window_info(hwnd).get("title") if still_alive else str(window.get("title") or "")
+        data: dict[str, Any] = {
+            "expression": expr,
+            "expected": expected_str,
+            "expected_math": math_str,
+            "display": display,
+            "window": {"hwnd": hwnd, "title": str(title or "")},
+            "method": method if ok_calc else (attempts[-1]["method"] if attempts else ""),
+            "attempts": attempts,
+            "ui_expression": ui_expression,
+            "ui_results": ui_results,
+            "precedence_sensitive": bool(precedence_sensitive),
+            "already_running": bool(opened["data"].get("already_running")),
+            "keep_open": bool(keep_open),
+            "closed": False,
+        }
+        if ok_calc and precedence_sensitive:
+            data["note"] = (
+                f"Windows 计算器标准模式按从左到右顺序求值（不按数学优先级）；数学优先级结果应为 {math_str}，"
+                f"计算器实际显示 {display}。"
+            )
+
+        if not ok_calc:
+            if not _display_matches(display, expected_calc):
+                error = f"计算器显示 {display!r} 与期望 {expected_str} 不一致"
+            else:
+                error = "计算器未显示已完成的表达式（界面缺少 '='），无法确认计算完成"
+            summary = f"计算器计算 {expr} 未通过核验：显示 {display or '（空）'}，期望 {expected_str}（已尝试 {len(attempts)} 次）"
+            if not keep_open:
+                try:
+                    self._close_app("calculator", owned_only=True, force=False)
+                except Exception:  # noqa: BLE001
+                    pass
+            return _result(False, False, summary, data, error)
+
+        summary = f"计算器计算 {expr}：显示 {display}，与期望 {expected_str} 一致（已核验）"
+        if method == "uia_buttons":
+            summary += "；键盘输入未通过，已改用 UIA 按钮重试成功"
+        elif method == "keyboard_retry":
+            summary += "；首次键盘输入未通过，已重试成功"
+        if precedence_sensitive:
+            summary += f"；注：数学优先级结果为 {math_str}，Windows 计算器标准模式按从左到右求值"
+
+        if not keep_open:
+            close_result = self._close_app("calculator", owned_only=True, force=False, wait=3.0)
+            closed_now = bool(close_result.get("verified"))
+            data["closed"] = closed_now
+            data["close"] = {
+                "closed": list(close_result["data"].get("closed") or []),
+                "remaining": list(close_result["data"].get("remaining") or []),
+                "ok": bool(close_result["ok"]),
+            }
+            if closed_now:
+                summary += "；已关闭计算器窗口"
+            else:
+                error = "计算结果已核验，但 keep_open=false 时未能关闭计算器窗口"
+                summary += "；但未能关闭计算器窗口"
+                return _result(False, False, summary, data, error)
+        return _result(True, True, summary, data)
+
+    # -------------------------------------------------------- tool: explorer
+
+    def _open_explorer_path(self, path: str, files: Sequence[str], timeout: float = 15.0) -> dict:
+        before = W.list_windows()
+        before_ids = {int(w["hwnd"]) for w in before}
+        basename = os.path.basename(os.path.normpath(path))
+        pfold = path.casefold()
+        bfold = basename.casefold() if basename else ""
+
+        def title_hit(window: dict) -> bool:
+            title = str(window.get("title") or "").casefold()
+            return bool((bfold and bfold in title) or (pfold and pfold in title))
+
+        def explorer_windows(wins: list[dict]) -> list[dict]:
+            out: list[dict] = []
+            pnames: dict[int, str] = {}
+            for window in wins:
+                pid = int(window.get("pid") or 0)
+                if pid not in pnames:
+                    pnames[pid] = W.process_name(pid)
+                if _app_matches("explorer", window, pnames[pid]):
+                    out.append(window)
+            return out
+
+        try:
+            W.spawn_detached(["explorer.exe", path])
+        except Exception as first:  # noqa: BLE001
+            try:
+                os.startfile(path)  # type: ignore[attr-defined]
+            except Exception as second:
+                return {"ok": False, "window": None, "error": f"启动 explorer.exe 失败：{first}；os.startfile 也失败：{second}"}
+
+        deadline = time.monotonic() + max(2.0, float(timeout))
+        new_grace = max(3.0, float(timeout) * 0.45)
+        target: dict | None = None
+        while time.monotonic() < deadline:
+            now = W.list_windows()
+            exp = explorer_windows(now)
+            fg_hwnd = W.foreground_hwnd()
+            hits = [w for w in exp if title_hit(w)]
+            if hits:
+                hits.sort(
+                    key=lambda w: (
+                        0 if int(w["hwnd"]) == fg_hwnd else 1,
+                        0 if int(w["hwnd"]) not in before_ids else 1,
+                    )
+                )
+                pick = hits[0]
+                time.sleep(0.45)
+                if W.is_window(int(pick["hwnd"])) and W.is_window_visible(int(pick["hwnd"])):
+                    target = W.window_info(int(pick["hwnd"]))
+                    break
+                continue
+            new = [w for w in exp if int(w["hwnd"]) not in before_ids]
+            if new and time.monotonic() >= deadline - new_grace:
+                pick = next((w for w in new if int(w["hwnd"]) == fg_hwnd), new[0])
+                time.sleep(0.45)
+                if W.is_window(int(pick["hwnd"])) and W.is_window_visible(int(pick["hwnd"])):
+                    target = W.window_info(int(pick["hwnd"]))
+                    break
+            time.sleep(0.15)
+        if target is None:
+            fg = W.foreground_window()
+            if fg.get("hwnd") and _app_matches("explorer", fg, W.process_name(int(fg.get("pid") or 0))):
+                target = fg
+        if target is None:
+            return {"ok": False, "window": None, "error": f"启动 explorer.exe 后未在 {timeout:g} 秒内找到目标资源管理器窗口（路径：{path}）"}
+
+        hwnd = int(target["hwnd"])
+        is_new = hwnd not in before_ids
+        was_owned = hwnd in self.owned_hwnds and self._owned_apps.get(hwnd) == "explorer"
+        if is_new or was_owned:
+            self._adopt_owned(hwnd, "explorer")
+        fg_ok = W.wait_foreground(hwnd, 2.0) or W.focus_window(hwnd, 2.0)
+        markers = [path, basename or path]
+        try:
+            ver = W.uia_explorer_verify(
+                hwnd,
+                list(files),
+                markers,
+                max_chars=EXPLORER_UI_MAX_CHARS,
+                timeout=16.0,
+            )
+        except Exception as exc:  # noqa: BLE001
+            ver = {
+                "missing": list(files),
+                "matched": [],
+                "path_seen": False,
+                "scrolled": False,
+                "rounds": 0,
+                "names_count": 0,
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+        still_open = bool(W.is_window(hwnd) and W.is_window_visible(hwnd))
+        fresh = W.window_info(hwnd) if still_open else target
+        title = str(fresh.get("title") or "")
+        title_path_ok = bool((bfold and bfold in title.casefold()) or (pfold and pfold in title.casefold()))
+        path_seen = bool(ver.get("path_seen")) or title_path_ok
+        missing = list(ver.get("missing") or [])
+        missing_set = set(missing)
+        matched = [name for name in files if name not in missing_set]
+        ui_verified = bool(still_open and path_seen and not missing)
+        ok = bool(still_open and fg_ok and path_seen)
+        verified = bool(ok and ui_verified)
+        owned = bool(hwnd in self.owned_hwnds and self._owned_apps.get(hwnd) == "explorer")
+        result = {
+            "ok": ok,
+            "verified": verified,
+            "ui_verified": ui_verified,
+            "window": {"hwnd": hwnd, "title": title},
+            "path_seen": path_seen,
+            "fg_ok": bool(fg_ok),
+            "missing": missing,
+            "matched": matched,
+            "scrolled": bool(ver.get("scrolled")),
+            "rounds": int(ver.get("rounds") or 0),
+            "owned": owned,
+            "reused_existing": bool(not is_new and not was_owned),
+        }
+        if not ok:
+            if not still_open:
+                error = "资源管理器窗口在验证前已关闭"
+            elif not fg_ok:
+                error = "资源管理器窗口未能切到前台"
+            else:
+                error = "未能在资源管理器标题或 UIA 文本中确认目标路径"
+            result["error"] = error
+        return result
+
+    def _tool_explorer_list(self, args: dict) -> dict:
+        path = _resolve_directory(args.get("path"))
+        extension = _normalize_extension(args.get("extension"))
+        open_flag = _get_bool(args, "open", True)
+        files = _scan_directory(path, extension)
+        data: dict[str, Any] = {
+            "path": path,
+            "extension": extension,
+            "files": files,
+            "total": len(files),
+            "ui_verified": False,
+            "window": None,
+            "open": bool(open_flag),
+        }
+        preview = "、".join(files[:8]) + ("…" if len(files) > 8 else "")
+        label = extension or "文件"
+        if not open_flag:
+            summary = f"列出目录 {path}：{len(files)} 个{label}" + (f"（{preview}）" if preview else "")
+            data["ui_verified"] = False
+            return _result(True, True, summary, data)
+
+        opened = self._open_explorer_path(path, files, timeout=15.0)
+        window = opened.get("window")
+        data["window"] = window
+        data["ui_verified"] = bool(opened.get("ui_verified"))
+        data["foreground"] = bool(opened.get("fg_ok"))
+        data["ui_path_verified"] = bool(opened.get("path_seen"))
+        data["ui_missing_files"] = list(opened.get("missing") or [])
+        data["ui_matched"] = list(opened.get("matched") or [])
+        data["scrolled"] = bool(opened.get("scrolled"))
+        data["owned"] = bool(opened.get("owned"))
+        data["reused_existing"] = bool(opened.get("reused_existing"))
+        if not opened.get("ok"):
+            error = str(opened.get("error") or "打开资源管理器窗口失败")
+            summary = f"列出目录 {path}：{len(files)} 个{label}；但资源管理器窗口未通过验证：{error}"
+            return _result(False, False, summary, data, error)
+
+        hwnd = window["hwnd"] if isinstance(window, dict) else 0
+        missing = list(data["ui_missing_files"])
+        reused_note = "；复用已有资源管理器窗口（非本实例创建，未纳入 owned_hwnds）" if data.get("reused_existing") else ""
+        if opened.get("verified"):
+            summary = (
+                f"已在资源管理器打开 {path}（hwnd={hwnd}）；文件系统列出 {len(files)} 个{label}；"
+                f"UIA 已核对路径与全部 {len(files)} 个文件名"
+                + ("（列表经滚动采集）" if data.get("scrolled") else "")
+                + reused_note
+            )
+            return _result(True, True, summary, data)
+
+        if missing:
+            shown = "、".join(missing[:6]) + ("…" if len(missing) > 6 else "")
+            summary = (
+                f"已在资源管理器打开 {path}（hwnd={hwnd}）；文件系统列出 {len(files)} 个{label}；"
+                f"但 UIA 文本只核对到 {len(files) - len(missing)}/{len(files)} 个文件名，未找到：{shown}"
+                + reused_note
+            )
+            return _result(True, False, summary, data)
+        error = "未能在资源管理器标题或 UIA 文本中确认目标路径"
+        summary = f"已打开资源管理器窗口（hwnd={hwnd}），但{error}；文件系统列出 {len(files)} 个{label}"
+        return _result(False, False, summary, data, error)
+
+    # ----------------------------------------------------------- tool: files
+
+    def _tool_list_files(self, args: dict) -> dict:
+        path = _resolve_directory(args.get("path"))
+        extension = _normalize_extension(args.get("extension"))
+        files = _scan_directory(path, extension)
+        data = {"path": path, "extension": extension, "files": files, "total": len(files)}
+        preview = "、".join(files[:8]) + ("…" if len(files) > 8 else "")
+        summary = f"目录 {path} 下有 {len(files)} 个{extension or '文件'}" + (f"：{preview}" if preview else "")
+        return _result(True, True, summary, data)
+
+    # --------------------------------------------------------- tool: input
+
+    def _tool_press_keys(self, args: dict) -> dict:
+        if "keys" not in args or args.get("keys") is None:
+            raise ToolArgError("缺少必填参数 keys（如 escape / enter / ctrl+l / alt+tab）")
+        keys = args.get("keys")
+        if not isinstance(keys, str) or not keys.strip():
+            raise ToolArgError("keys 必须是非空字符串，如 escape / enter / ctrl+l / alt+tab")
+        keys = keys.strip()
+        if len(keys) > 80:
+            raise ToolArgError("keys 过长（最多 80 字符）")
+        try:
+            W.parse_key_combo(keys)
+        except W.WinHelpError as exc:
+            raise ToolArgError(str(exc)) from exc
+        fg = W.foreground_window()
+        fg_hwnd = int(fg.get("hwnd") or 0)
+        if not fg_hwnd or not W.is_window(fg_hwnd):
+            message = "当前没有可用的前台窗口，无法发送按键"
+            return _result(False, False, message, {"keys": keys, "foreground": None}, message)
+        fg_brief = {"hwnd": fg_hwnd, "title": str(fg.get("title") or "")}
+        try:
+            W.send_key_combo(keys)
+        except Exception as exc:  # noqa: BLE001
+            message = f"发送按键 {keys} 失败：{exc}"
+            return _result(False, False, message, {"keys": keys, "foreground": fg_brief}, str(exc))
+        time.sleep(0.05)
+        data = {
+            "keys": keys,
+            "foreground": fg_brief,
+            "verified": False,
+            "note": "仅向当前前台窗口发送按键，未做状态断言；请用 get_state/read_window 观察效果",
+        }
+        summary = (
+            f"已向前台窗口「{fg_brief['title'] or '（无标题）'}」发送按键 {keys}"
+            "（通用输入，未做状态断言；请用 get_state/read_window 观察效果）"
+        )
+        return _result(True, False, summary, data)
+
+    def _tool_type_text(self, args: dict) -> dict:
+        if "text" not in args or args.get("text") is None:
+            raise ToolArgError("缺少必填参数 text（要输入的文本）")
+        text = args.get("text")
+        if not isinstance(text, str):
+            raise ToolArgError("text 必须是字符串")
+        if not text:
+            raise ToolArgError("text 不能为空字符串")
+        if len(text) > MAX_TYPE_TEXT_CHARS:
+            raise ToolArgError(f"text 过长（最多 {MAX_TYPE_TEXT_CHARS} 个字符）")
+        fg = W.foreground_window()
+        fg_hwnd = int(fg.get("hwnd") or 0)
+        if not fg_hwnd or not W.is_window(fg_hwnd):
+            message = "当前没有可用的前台窗口，无法输入文本"
+            return _result(False, False, message, {"chars": len(text), "foreground": None}, message)
+        fg_brief = {"hwnd": fg_hwnd, "title": str(fg.get("title") or "")}
+        try:
+            W.send_text(text, interval=0.01 if len(text) <= 200 else 0.005)
+        except Exception as exc:  # noqa: BLE001
+            message = f"输入文本失败：{exc}"
+            return _result(False, False, message, {"chars": len(text), "foreground": fg_brief}, str(exc))
+        time.sleep(0.05)
+        preview = text.replace("\r", " ").replace("\n", "⏎")[:40]
+        data = {
+            "chars": len(text),
+            "preview": preview,
+            "foreground": fg_brief,
+            "verified": False,
+            "note": "仅向当前前台窗口输入文本，未做状态断言；请用 get_state/read_window 观察效果",
+        }
+        summary = (
+            f"已向前台窗口「{fg_brief['title'] or '（无标题）'}」输入 {len(text)} 个字符"
+            f"（{preview}{'…' if len(text) > 40 else ''}；通用输入，未做状态断言）"
+        )
+        return _result(True, False, summary, data)
+
+    # ------------------------------------------------------- tool: UIA find
+
+    def _resolve_window_for_tool(self, target: Any) -> tuple[dict | None, str | None]:
+        window = W.find_window(target)
+        if window is None:
+            if target is None:
+                return None, "未找到前台窗口"
+            if isinstance(target, int):
+                return None, f"未找到 hwnd={target} 的可见窗口"
+            return None, f"未找到标题匹配 {target!r} 的可见窗口"
+        return window, None
+
+    def _tool_uia_find(self, args: dict) -> dict:
+        name = _get_optional_text(args, "name")
+        control_type = _get_optional_text(args, "control_type")
+        automation_id = _get_optional_text(args, "automation_id")
+        exact = _get_bool(args, "exact", False)
+        max_results = _get_int(args, "max_results", 20, 1, 100)
+        target = _window_ref(args, "window")
+        if name is None and control_type is None and automation_id is None:
+            raise ToolArgError("至少提供 name、control_type 或 automation_id 之一")
+        window, reason = self._resolve_window_for_tool(target)
+        if window is None:
+            message = reason or "未找到目标窗口"
+            return _result(False, False, message, {"window": None, "matches": []}, message)
+        hwnd = int(window["hwnd"])
+        window_brief = {"hwnd": hwnd, "title": str(window.get("title") or "")}
+        try:
+            matches = W.uia_find(
+                hwnd,
+                name=name,
+                control_type=control_type,
+                exact=exact,
+                automation_id=automation_id,
+                max_results=max_results,
+                timeout=8.0,
+            )
+        except Exception as exc:  # noqa: BLE001
+            message = f"在窗口「{window_brief['title']}」中查找 UIA 控件失败：{exc}"
+            return _result(False, False, message, {"window": window_brief, "matches": []}, str(exc))
+        data = {"window": window_brief, "matches": matches, "count": len(matches)}
+        if matches:
+            preview = "；".join(
+                f"{m.get('control_type')}「{str(m.get('name') or '')[:40]}」" for m in matches[:5]
+            )
+            summary = f"在窗口「{window_brief['title']}」中找到 {len(matches)} 个匹配控件：{preview}"
+        else:
+            summary = (
+                f"在窗口「{window_brief['title']}」中未找到匹配控件"
+                f"（name={name!r}，control_type={control_type!r}，automation_id={automation_id!r}）"
+            )
+        # The result is a direct observation of the live UIA tree (zero matches is
+        # itself a real, verified state), so verified=True when the search ran.
+        return _result(True, True, summary, data)
+
+    def _tool_uia_click(self, args: dict) -> dict:
+        name = _get_optional_text(args, "name")
+        control_type = _get_optional_text(args, "control_type")
+        automation_id = _get_optional_text(args, "automation_id")
+        exact = _get_bool(args, "exact", False)
+        target = _window_ref(args, "window")
+        if name is None and control_type is None and automation_id is None:
+            raise ToolArgError("至少提供 name、control_type 或 automation_id 之一")
+        window, reason = self._resolve_window_for_tool(target)
+        if window is None:
+            message = reason or "未找到目标窗口"
+            return _result(False, False, message, {"window": None, "clicked": None}, message)
+        hwnd = int(window["hwnd"])
+        window_brief = {"hwnd": hwnd, "title": str(window.get("title") or "")}
+        if W.foreground_hwnd() != hwnd:
+            try:
+                W.focus_window(hwnd, 1.8)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            clicked = W.uia_click(
+                hwnd,
+                name=name,
+                control_type=control_type,
+                exact=exact,
+                automation_id=automation_id,
+                timeout=8.0,
+            )
+        except Exception as exc:  # noqa: BLE001
+            message = f"点击控件失败：{exc}"
+            return _result(False, False, message, {"window": window_brief, "clicked": None}, str(exc))
+        method = str(clicked.get("method") or "")
+        verb = "Invoke" if method == "invoke" else "Click"
+        data = {
+            "window": window_brief,
+            "clicked": clicked,
+            "method": method,
+            "verified": False,
+            "note": "已确认控件存在并成功派发点击/Invoke，但未断言业务状态；请用 get_state/read_window 观察结果",
+        }
+        summary = (
+            f"已通过 {verb} 触发控件 {clicked.get('control_type')}「{clicked.get('name')}」"
+            f"（hwnd={hwnd}）；控件存在且动作已派发，但未做业务状态断言，请用 get_state/read_window 观察结果"
+        )
+        return _result(True, False, summary, data)
+
+    def _tool_uia_set_text(self, args: dict) -> dict:
+        if "text" not in args or args.get("text") is None:
+            raise ToolArgError("缺少必填参数 text（要写入控件的文本）")
+        text = args.get("text")
+        if not isinstance(text, str):
+            raise ToolArgError("text 必须是字符串")
+        if len(text) > MAX_TYPE_TEXT_CHARS:
+            raise ToolArgError(f"text 过长（最多 {MAX_TYPE_TEXT_CHARS} 个字符）")
+        name = _get_optional_text(args, "name")
+        control_type = _get_optional_text(args, "control_type")
+        automation_id = _get_optional_text(args, "automation_id")
+        exact = _get_bool(args, "exact", False)
+        target = _window_ref(args, "window")
+        if name is None and control_type is None and automation_id is None:
+            raise ToolArgError("至少提供 name、control_type 或 automation_id 之一")
+        window, reason = self._resolve_window_for_tool(target)
+        if window is None:
+            message = reason or "未找到目标窗口"
+            return _result(False, False, message, {"window": None, "control": None}, message)
+        hwnd = int(window["hwnd"])
+        window_brief = {"hwnd": hwnd, "title": str(window.get("title") or "")}
+        if W.foreground_hwnd() != hwnd:
+            try:
+                W.focus_window(hwnd, 1.8)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            outcome = W.uia_set_text(
+                hwnd,
+                name=name,
+                control_type=control_type,
+                exact=exact,
+                automation_id=automation_id,
+                text=text,
+                timeout=8.0,
+            )
+        except Exception as exc:  # noqa: BLE001
+            message = f"设置控件文本失败：{exc}"
+            return _result(False, False, message, {"window": window_brief, "control": None}, str(exc))
+        control = outcome.get("control") if isinstance(outcome.get("control"), dict) else {}
+        data = {
+            "window": window_brief,
+            "control": control,
+            "method": outcome.get("method"),
+            "readback": outcome.get("readback"),
+            "text_chars": len(text),
+            "verified": bool(outcome.get("verified")),
+        }
+        if not outcome.get("ok"):
+            error = str(outcome.get("error") or "设置文本失败")
+            summary = f"设置控件文本失败：{error}"
+            return _result(False, False, summary, data, error)
+        preview = text if len(text) <= 40 else text[:40] + "…"
+        control_label = f"{control.get('control_type')}「{control.get('name')}」"
+        if outcome.get("verified"):
+            summary = f"已通过 ValuePattern 将控件 {control_label} 的文本设置为「{preview}」，回读一致（已核验）"
+            return _result(True, True, summary, data)
+        readback = outcome.get("readback")
+        if readback is None:
+            summary = f"已调用 ValuePattern.SetValue 设置控件 {control_label} 的文本，但无法回读验证"
+            return _result(True, False, summary, data)
+        error = f"回读文本与设置值不一致（可能被控件规范化或拒绝）；回读：{str(readback)[:80]!r}"
+        summary = f"设置控件 {control_label} 的文本未通过回读核验：{error}"
+        return _result(False, False, summary, data, error)
+
+
+__all__ = [
+    "ToolBox",
+    "ToolArgError",
+    "TOOL_NAMES",
+    "DEFAULT_MAX_CHARS",
+    "normalize_expression",
+    "safe_eval",
+    "calculator_eval",
+    "redact_sensitive",
+    "normalize_app",
+]

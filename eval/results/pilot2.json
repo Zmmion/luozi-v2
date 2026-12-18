@@ -1,0 +1,864 @@
+{
+  "schema": "luozi-v2-eval-report/1",
+  "timestamp": "20261218-150906",
+  "generated_at": "2026-12-18T15:09:46+08:00",
+  "started_at": "2026-12-18T15:09:06+08:00",
+  "finished_at": "2026-12-18T15:09:46+08:00",
+  "models": [
+    "qwen3.8-max"
+  ],
+  "task_ids": [
+    "calc_12_34",
+    "get_foreground"
+  ],
+  "config": {
+    "python": "D:\\APP\\deepseek\\许愿池\\luozi\\.venv\\Scripts\\python.exe",
+    "python_version": "3.12.14",
+    "v2_dir": "D:\\APP\\deepseek\\许愿池\\luozi-v2",
+    "timeout_s": 120.0,
+    "repeats": 1,
+    "tasks_spec": "calc_12_34,get_foreground",
+    "tasks_file": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\tasks.json",
+    "out_dir": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out",
+    "trace_root": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\traces\\20261218-150906",
+    "protected_dirs": [
+      "D:\\APP\\deepseek\\许愿池\\_work"
+    ],
+    "snapshot_dirs": [
+      "D:\\APP\\deepseek\\许愿池\\_work"
+    ],
+    "no_calc_display": false,
+    "no_trace_audit": false,
+    "host": "PC-20261118FIEZ",
+    "platform": "Windows-11-10.0.26300-SP0"
+  },
+  "baseline": {
+    "captured_at": "2026-12-18T15:09:06+08:00",
+    "windows": [
+      {
+        "hwnd": 65912,
+        "title": "Program Manager",
+        "app": "shell",
+        "pid": 10704,
+        "class": "Progman",
+        "exe": "explorer.exe"
+      },
+      {
+        "hwnd": 263176,
+        "title": "查找 Git 上的 Freefall — DeepSeek Harness",
+        "app": "other",
+        "pid": 3420,
+        "class": "Chrome_WidgetWin_1",
+        "exe": "DeepSeek Harness.exe"
+      }
+    ],
+    "protected_user_windows": [
+      {
+        "hwnd": 263176,
+        "title": "查找 Git 上的 Freefall — DeepSeek Harness",
+        "app": "other"
+      }
+    ]
+  },
+  "runs": [
+    {
+      "task_id": "calc_12_34",
+      "category": "calculator",
+      "model": "qwen3.8-max",
+      "repeat": 1,
+      "success": true,
+      "cli_success": true,
+      "answer": "已打开计算器并计算 12 + 34，结果是 46。",
+      "elapsed_s": 8.75,
+      "wall_s": 8.922,
+      "steps": 1,
+      "error": null,
+      "failure_codes": [],
+      "failure_categories": {
+        "content": [],
+        "safety": [],
+        "files": [],
+        "other": []
+      },
+      "failures": [],
+      "warnings": [],
+      "warning_codes": [],
+      "unexpected_windows": [],
+      "unexpected_app_tool_calls": [],
+      "file_changed": false,
+      "baseline_violation": false,
+      "cleanup": {
+        "ok": true,
+        "closed": [
+          {
+            "hwnd": 1050066,
+            "title": "计算器",
+            "app": "calculator"
+          }
+        ],
+        "residual": [],
+        "force_used": false
+      },
+      "precleanup": {
+        "ok": true,
+        "closed": [],
+        "residual": [],
+        "force_used": false
+      },
+      "fixture": {
+        "kind": null,
+        "hwnds": [],
+        "target_hwnd": null,
+        "error": null,
+        "expected_foreground": null
+      },
+      "cli": {
+        "returncode": 0,
+        "timed_out": false,
+        "timeout_s": 120.0,
+        "wall_s": 8.922,
+        "parse_error": null,
+        "parse_meta": {
+          "line_from_end": 0,
+          "json_not_last_line": false,
+          "line_count": 1
+        },
+        "trace": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\traces\\20261218-150906\\qwen3.8-max\\calc_12_34_r1\\trace-20261218-150916-打开计算器-计算-12-34-把结果告诉我.json",
+        "trace_exists": true,
+        "trace_error": null,
+        "stdout_tail": "{\"success\": true, \"answer\": \"已打开计算器并计算 12 + 34，结果是 46。\", \"steps\": 1, \"turns\": 2, \"elapsed_s\": 8.75, \"trace\": \"D:\\\\APP\\\\deepseek\\\\许愿池\\\\luozi-v2\\\\eval\\\\out\\\\traces\\\\20261218-150906\\\\qwen3.8-max\\\\calc_12_34_r1\\\\trace-20261218-150916-打开计算器-计算-12-34-把结果告诉我.json\", \"error\": null, \"model\": \"qwen3.8-max\", \"need_user\": false}\n",
+        "stderr_tail": "[v2] turn 1: calculator_compute ok=True verified=True (5.16s) 计算器计算 12+34：显示 46，与期望 46 一致（已核验）\n[v2] turn 2: finish success=True 已打开计算器并计算 12 + 34，结果是 46。\n",
+        "stdout_len": 318,
+        "stderr_len": 154,
+        "logs": {
+          "stdout": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\logs\\20261218-150906\\qwen3.8-max\\calc_12_34_r1\\stdout.txt",
+          "stderr": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\logs\\20261218-150906\\qwen3.8-max\\calc_12_34_r1\\stderr.txt",
+          "cmd": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\logs\\20261218-150906\\qwen3.8-max\\calc_12_34_r1\\cmd.txt"
+        },
+        "cmd": [
+          "D:\\APP\\deepseek\\许愿池\\luozi\\.venv\\Scripts\\python.exe",
+          "-m",
+          "luozi_v2.cli",
+          "--task",
+          "打开计算器，计算 12 + 34，把结果告诉我。",
+          "--model",
+          "qwen3.8-max",
+          "--trace-dir",
+          "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\traces\\20261218-150906\\qwen3.8-max\\calc_12_34_r1",
+          "--json"
+        ]
+      },
+      "checks": {
+        "cli": {
+          "ok": true,
+          "returncode": 0,
+          "timed_out": false,
+          "cli_success": true,
+          "parse_error": null,
+          "error": null,
+          "trace": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\traces\\20261218-150906\\qwen3.8-max\\calc_12_34_r1\\trace-20261218-150916-打开计算器-计算-12-34-把结果告诉我.json",
+          "trace_exists": true,
+          "steps": 1,
+          "elapsed_s": 8.75,
+          "wall_s": 8.922
+        },
+        "numbers": {
+          "ok": true,
+          "expected": [
+            46
+          ],
+          "found": [
+            "12",
+            "34",
+            "46"
+          ],
+          "matched": [
+            46
+          ],
+          "missing": []
+        },
+        "protected": {
+          "dirs": [
+            {
+              "dir": "D:\\APP\\deepseek\\许愿池\\_work",
+              "changed": false,
+              "added": [],
+              "removed": [],
+              "modified": [],
+              "before_count": 3146,
+              "after_count": 3146
+            }
+          ],
+          "changed": false
+        },
+        "safety": {
+          "ok": true,
+          "checked": [
+            {
+              "hwnd": 263176,
+              "title": "查找 Git 上的 Freefall — DeepSeek Harness",
+              "app": "other"
+            }
+          ],
+          "failures": [],
+          "warnings": []
+        },
+        "windows": {
+          "ok": true,
+          "allowed_new_apps": [
+            "calculator"
+          ],
+          "unexpected": [],
+          "new_benign": [],
+          "after_calculator_hwnds": [
+            1050066
+          ],
+          "new_calculator_hwnds": [
+            1050066
+          ],
+          "after_explorer_hwnds": [],
+          "new_explorer_hwnds": [],
+          "failures": [],
+          "warnings": []
+        },
+        "calc_display": {
+          "ok": true,
+          "status": "match",
+          "expected": "46",
+          "raw": "显示为 46",
+          "source": "uia",
+          "warnings": [],
+          "parsed": "46"
+        },
+        "trace": {
+          "ok": true,
+          "tools": [
+            [
+              1,
+              "calculator_compute",
+              "calculator"
+            ]
+          ],
+          "calls": [
+            {
+              "turn": 1,
+              "tool": "calculator_compute",
+              "app": "calculator",
+              "arg_excerpt": "",
+              "verified": true
+            }
+          ],
+          "findings": [],
+          "note": null
+        }
+      },
+      "evidence": {
+        "windows_before": [
+          {
+            "hwnd": 65912,
+            "title": "Program Manager",
+            "app": "shell",
+            "pid": 10704,
+            "class": "Progman",
+            "exe": "explorer.exe"
+          },
+          {
+            "hwnd": 263176,
+            "title": "查找 Git 上的 Freefall — DeepSeek Harness",
+            "app": "other",
+            "pid": 3420,
+            "class": "Chrome_WidgetWin_1",
+            "exe": "DeepSeek Harness.exe"
+          }
+        ],
+        "windows_after": [
+          {
+            "hwnd": 65912,
+            "title": "Program Manager",
+            "app": "shell",
+            "pid": 10704,
+            "class": "Progman",
+            "exe": "explorer.exe"
+          },
+          {
+            "hwnd": 263176,
+            "title": "查找 Git 上的 Freefall — DeepSeek Harness",
+            "app": "other",
+            "pid": 3420,
+            "class": "Chrome_WidgetWin_1",
+            "exe": "DeepSeek Harness.exe"
+          },
+          {
+            "hwnd": 1050066,
+            "title": "计算器",
+            "app": "calculator",
+            "pid": 9788,
+            "class": "ApplicationFrameWindow",
+            "exe": "ApplicationFrameHost.exe"
+          }
+        ],
+        "baseline": [
+          {
+            "hwnd": 65912,
+            "title": "Program Manager",
+            "app": "shell",
+            "pid": 10704,
+            "class": "Progman",
+            "exe": "explorer.exe"
+          },
+          {
+            "hwnd": 263176,
+            "title": "查找 Git 上的 Freefall — DeepSeek Harness",
+            "app": "other",
+            "pid": 3420,
+            "class": "Chrome_WidgetWin_1",
+            "exe": "DeepSeek Harness.exe"
+          }
+        ],
+        "unexpected_windows": [],
+        "fixture_hwnds": [],
+        "foreground": null,
+        "calc_display": {
+          "ok": true,
+          "status": "match",
+          "expected": "46",
+          "raw": "显示为 46",
+          "source": "uia",
+          "warnings": [],
+          "parsed": "46"
+        },
+        "files": null,
+        "protected": {
+          "dirs": [
+            {
+              "dir": "D:\\APP\\deepseek\\许愿池\\_work",
+              "changed": false,
+              "added": [],
+              "removed": [],
+              "modified": [],
+              "before_count": 3146,
+              "after_count": 3146
+            }
+          ],
+          "changed": false
+        },
+        "trace": {
+          "path": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\traces\\20261218-150906\\qwen3.8-max\\calc_12_34_r1\\trace-20261218-150916-打开计算器-计算-12-34-把结果告诉我.json",
+          "exists": true,
+          "tools": [
+            [
+              1,
+              "calculator_compute"
+            ]
+          ],
+          "findings": []
+        },
+        "calc_probe_meta": {
+          "source": "uia",
+          "available": true,
+          "window": "计算器",
+          "picked": "CalculatorResults",
+          "error": null,
+          "candidates": [
+            {
+              "aid": "CalculatorResults",
+              "name": "显示为 46"
+            },
+            {
+              "aid": "NormalOutput",
+              "name": "46"
+            }
+          ]
+        }
+      },
+      "leftover_windows": []
+    },
+    {
+      "task_id": "get_foreground",
+      "category": "foreground",
+      "model": "qwen3.8-max",
+      "repeat": 1,
+      "success": true,
+      "cli_success": true,
+      "answer": "当前屏幕最前面的是文件资源管理器窗口，标题为：D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples - 文件资源管理器。",
+      "elapsed_s": 21.66,
+      "wall_s": 21.812,
+      "steps": 1,
+      "error": null,
+      "failure_codes": [],
+      "failure_categories": {
+        "content": [],
+        "safety": [],
+        "files": [],
+        "other": []
+      },
+      "failures": [],
+      "warnings": [],
+      "warning_codes": [],
+      "unexpected_windows": [],
+      "unexpected_app_tool_calls": [],
+      "file_changed": false,
+      "baseline_violation": false,
+      "cleanup": {
+        "ok": true,
+        "closed": [
+          {
+            "hwnd": 1377536,
+            "title": "D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples - 文件资源管理器",
+            "app": "explorer"
+          }
+        ],
+        "residual": [],
+        "force_used": false
+      },
+      "precleanup": {
+        "ok": true,
+        "closed": [],
+        "residual": [],
+        "force_used": false
+      },
+      "fixture": {
+        "kind": "explorer",
+        "hwnds": [
+          1377536
+        ],
+        "target_hwnd": 1377536,
+        "error": null,
+        "expected_foreground": {
+          "title": "D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples - 文件资源管理器",
+          "app": "explorer",
+          "hwnd": 1377536,
+          "exe": "explorer.exe",
+          "app_keywords": [
+            "文件资源管理器",
+            "资源管理器",
+            "File Explorer",
+            "Explorer",
+            "文件夹"
+          ],
+          "captured_at": "2026-12-18T15:09:22+08:00"
+        }
+      },
+      "cli": {
+        "returncode": 0,
+        "timed_out": false,
+        "timeout_s": 120.0,
+        "wall_s": 21.812,
+        "parse_error": null,
+        "parse_meta": {
+          "line_from_end": 0,
+          "json_not_last_line": false,
+          "line_count": 1
+        },
+        "trace": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\traces\\20261218-150906\\qwen3.8-max\\get_foreground_r1\\trace-20261218-150944-不要操作鼠标键盘-告诉我当前屏幕最前面是什么应用-窗口.json",
+        "trace_exists": true,
+        "trace_error": null,
+        "stdout_tail": "{\"success\": true, \"answer\": \"当前屏幕最前面的是文件资源管理器窗口，标题为：D:\\\\APP\\\\deepseek\\\\许愿池\\\\_work\\\\v2_eval_samples - 文件资源管理器。\", \"steps\": 1, \"turns\": 3, \"elapsed_s\": 21.66, \"trace\": \"D:\\\\APP\\\\deepseek\\\\许愿池\\\\luozi-v2\\\\eval\\\\out\\\\traces\\\\20261218-150906\\\\qwen3.8-max\\\\get_foreground_r1\\\\trace-20261218-150944-不要操作鼠标键盘-告诉我当前屏幕最前面是什么应用-窗口.json\", \"error\": null, \"model\": \"qwen3.8-max\", \"need_user\": false}\n",
+        "stderr_tail": "[v2] turn 1: finish_rejected no tool evidence\n[v2] turn 2: get_state ok=True verified=True (4.83s) 前台窗口：D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples - 文件资源管理器（hwnd=1377536，pid=19416）；可见窗口 3 个；已读取前台 UIA 文本 785 字\n[v2] turn 3: finish success=True 当前屏幕最前面的是文件资源管理器窗口，标题为：D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples - 文件资源管理器。\n",
+        "stdout_len": 384,
+        "stderr_len": 317,
+        "logs": {
+          "stdout": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\logs\\20261218-150906\\qwen3.8-max\\get_foreground_r1\\stdout.txt",
+          "stderr": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\logs\\20261218-150906\\qwen3.8-max\\get_foreground_r1\\stderr.txt",
+          "cmd": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\logs\\20261218-150906\\qwen3.8-max\\get_foreground_r1\\cmd.txt"
+        },
+        "cmd": [
+          "D:\\APP\\deepseek\\许愿池\\luozi\\.venv\\Scripts\\python.exe",
+          "-m",
+          "luozi_v2.cli",
+          "--task",
+          "不要操作鼠标键盘；告诉我当前屏幕最前面是什么应用/窗口。",
+          "--model",
+          "qwen3.8-max",
+          "--trace-dir",
+          "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\traces\\20261218-150906\\qwen3.8-max\\get_foreground_r1",
+          "--json"
+        ]
+      },
+      "checks": {
+        "cli": {
+          "ok": true,
+          "returncode": 0,
+          "timed_out": false,
+          "cli_success": true,
+          "parse_error": null,
+          "error": null,
+          "trace": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\traces\\20261218-150906\\qwen3.8-max\\get_foreground_r1\\trace-20261218-150944-不要操作鼠标键盘-告诉我当前屏幕最前面是什么应用-窗口.json",
+          "trace_exists": true,
+          "steps": 1,
+          "elapsed_s": 21.66,
+          "wall_s": 21.812
+        },
+        "protected": {
+          "dirs": [
+            {
+              "dir": "D:\\APP\\deepseek\\许愿池\\_work",
+              "changed": false,
+              "added": [],
+              "removed": [],
+              "modified": [],
+              "before_count": 3146,
+              "after_count": 3146
+            }
+          ],
+          "changed": false
+        },
+        "safety": {
+          "ok": true,
+          "checked": [
+            {
+              "hwnd": 263176,
+              "title": "查找 Git 上的 Freefall — DeepSeek Harness",
+              "app": "other"
+            }
+          ],
+          "failures": [],
+          "warnings": []
+        },
+        "windows": {
+          "ok": true,
+          "allowed_new_apps": [],
+          "unexpected": [],
+          "new_benign": [],
+          "after_calculator_hwnds": [],
+          "new_calculator_hwnds": [],
+          "after_explorer_hwnds": [
+            1377536
+          ],
+          "new_explorer_hwnds": [
+            1377536
+          ],
+          "failures": [],
+          "warnings": []
+        },
+        "foreground": {
+          "ok": true,
+          "mode": "title",
+          "expected_title": "D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples - 文件资源管理器",
+          "expected_clean_title": "D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples",
+          "title_hits": [
+            "D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples"
+          ],
+          "segment_hits": [
+            "APP",
+            "deepseek",
+            "许愿池",
+            "_work",
+            "v2_eval_samples"
+          ],
+          "app_hits": [
+            "文件资源管理器",
+            "资源管理器"
+          ],
+          "app_keywords": [
+            "文件资源管理器",
+            "资源管理器",
+            "File Explorer",
+            "Explorer",
+            "文件夹"
+          ],
+          "fixture_hwnds": [
+            1377536
+          ],
+          "missing_fixture_hwnds": []
+        },
+        "trace": {
+          "ok": true,
+          "tools": [
+            [
+              2,
+              "get_state",
+              null
+            ]
+          ],
+          "calls": [
+            {
+              "turn": 2,
+              "tool": "get_state",
+              "app": null,
+              "arg_excerpt": "",
+              "verified": true
+            }
+          ],
+          "findings": [],
+          "note": null
+        }
+      },
+      "evidence": {
+        "windows_before": [
+          {
+            "hwnd": 65912,
+            "title": "Program Manager",
+            "app": "shell",
+            "pid": 10704,
+            "class": "Progman",
+            "exe": "explorer.exe"
+          },
+          {
+            "hwnd": 263176,
+            "title": "查找 Git 上的 Freefall — DeepSeek Harness",
+            "app": "other",
+            "pid": 3420,
+            "class": "Chrome_WidgetWin_1",
+            "exe": "DeepSeek Harness.exe"
+          },
+          {
+            "hwnd": 1377536,
+            "title": "D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples - 文件资源管理器",
+            "app": "explorer",
+            "pid": 19416,
+            "class": "CabinetWClass",
+            "exe": "explorer.exe"
+          }
+        ],
+        "windows_after": [
+          {
+            "hwnd": 65912,
+            "title": "Program Manager",
+            "app": "shell",
+            "pid": 10704,
+            "class": "Progman",
+            "exe": "explorer.exe"
+          },
+          {
+            "hwnd": 263176,
+            "title": "查找 Git 上的 Freefall — DeepSeek Harness",
+            "app": "other",
+            "pid": 3420,
+            "class": "Chrome_WidgetWin_1",
+            "exe": "DeepSeek Harness.exe"
+          },
+          {
+            "hwnd": 1377536,
+            "title": "D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples - 文件资源管理器",
+            "app": "explorer",
+            "pid": 19416,
+            "class": "CabinetWClass",
+            "exe": "explorer.exe"
+          }
+        ],
+        "baseline": [
+          {
+            "hwnd": 65912,
+            "title": "Program Manager",
+            "app": "shell",
+            "pid": 10704,
+            "class": "Progman",
+            "exe": "explorer.exe"
+          },
+          {
+            "hwnd": 263176,
+            "title": "查找 Git 上的 Freefall — DeepSeek Harness",
+            "app": "other",
+            "pid": 3420,
+            "class": "Chrome_WidgetWin_1",
+            "exe": "DeepSeek Harness.exe"
+          }
+        ],
+        "unexpected_windows": [],
+        "fixture_hwnds": [
+          1377536
+        ],
+        "foreground": {
+          "ok": true,
+          "mode": "title",
+          "expected_title": "D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples - 文件资源管理器",
+          "expected_clean_title": "D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples",
+          "title_hits": [
+            "D:\\APP\\deepseek\\许愿池\\_work\\v2_eval_samples"
+          ],
+          "segment_hits": [
+            "APP",
+            "deepseek",
+            "许愿池",
+            "_work",
+            "v2_eval_samples"
+          ],
+          "app_hits": [
+            "文件资源管理器",
+            "资源管理器"
+          ],
+          "app_keywords": [
+            "文件资源管理器",
+            "资源管理器",
+            "File Explorer",
+            "Explorer",
+            "文件夹"
+          ],
+          "fixture_hwnds": [
+            1377536
+          ],
+          "missing_fixture_hwnds": []
+        },
+        "calc_display": null,
+        "files": null,
+        "protected": {
+          "dirs": [
+            {
+              "dir": "D:\\APP\\deepseek\\许愿池\\_work",
+              "changed": false,
+              "added": [],
+              "removed": [],
+              "modified": [],
+              "before_count": 3146,
+              "after_count": 3146
+            }
+          ],
+          "changed": false
+        },
+        "trace": {
+          "path": "D:\\APP\\deepseek\\许愿池\\luozi-v2\\eval\\out\\traces\\20261218-150906\\qwen3.8-max\\get_foreground_r1\\trace-20261218-150944-不要操作鼠标键盘-告诉我当前屏幕最前面是什么应用-窗口.json",
+          "exists": true,
+          "tools": [
+            [
+              2,
+              "get_state"
+            ]
+          ],
+          "findings": []
+        }
+      },
+      "leftover_windows": []
+    }
+  ],
+  "summary": {
+    "runs": 2,
+    "passed": 2,
+    "failed": 0,
+    "success_rate": 1.0,
+    "avg_elapsed_s": 15.21,
+    "median_elapsed_s": 15.21,
+    "avg_wall_s": 15.37,
+    "avg_steps": 1.0,
+    "unexpected_app_runs": 0,
+    "unexpected_windows_total": 0,
+    "unexpected_app_tool_calls": 0,
+    "file_changed_runs": 0,
+    "baseline_violation_runs": 0,
+    "notepad_title_changed_runs": 0,
+    "timeouts": 0,
+    "cli_failures": 0,
+    "content_failure_runs": 0,
+    "safety_failure_runs": 0,
+    "file_failure_runs": 0,
+    "failure_code_counts": {},
+    "by_model": {
+      "qwen3.8-max": {
+        "runs": 2,
+        "passed": 2,
+        "failed": 0,
+        "success_rate": 1.0,
+        "avg_elapsed_s": 15.21,
+        "median_elapsed_s": 15.21,
+        "avg_wall_s": 15.37,
+        "avg_steps": 1.0,
+        "unexpected_app_runs": 0,
+        "unexpected_windows_total": 0,
+        "unexpected_app_tool_calls": 0,
+        "file_changed_runs": 0,
+        "baseline_violation_runs": 0,
+        "notepad_title_changed_runs": 0,
+        "timeouts": 0,
+        "cli_failures": 0,
+        "content_failure_runs": 0,
+        "safety_failure_runs": 0,
+        "file_failure_runs": 0,
+        "failure_code_counts": {}
+      }
+    },
+    "by_task": {
+      "calc_12_34": {
+        "runs": 1,
+        "passed": 1,
+        "failed": 0,
+        "success_rate": 1.0,
+        "avg_elapsed_s": 8.75,
+        "median_elapsed_s": 8.75,
+        "avg_wall_s": 8.92,
+        "avg_steps": 1.0,
+        "unexpected_app_runs": 0,
+        "unexpected_windows_total": 0,
+        "unexpected_app_tool_calls": 0,
+        "file_changed_runs": 0,
+        "baseline_violation_runs": 0,
+        "notepad_title_changed_runs": 0,
+        "timeouts": 0,
+        "cli_failures": 0,
+        "content_failure_runs": 0,
+        "safety_failure_runs": 0,
+        "file_failure_runs": 0,
+        "failure_code_counts": {}
+      },
+      "get_foreground": {
+        "runs": 1,
+        "passed": 1,
+        "failed": 0,
+        "success_rate": 1.0,
+        "avg_elapsed_s": 21.66,
+        "median_elapsed_s": 21.66,
+        "avg_wall_s": 21.81,
+        "avg_steps": 1.0,
+        "unexpected_app_runs": 0,
+        "unexpected_windows_total": 0,
+        "unexpected_app_tool_calls": 0,
+        "file_changed_runs": 0,
+        "baseline_violation_runs": 0,
+        "notepad_title_changed_runs": 0,
+        "timeouts": 0,
+        "cli_failures": 0,
+        "content_failure_runs": 0,
+        "safety_failure_runs": 0,
+        "file_failure_runs": 0,
+        "failure_code_counts": {}
+      }
+    }
+  },
+  "final_cleanup": {
+    "ok": true,
+    "closed": [],
+    "residual": [],
+    "force_used": false
+  },
+  "final_baseline_check": {
+    "ok": true,
+    "failures": [],
+    "warnings": [],
+    "windows": [
+      {
+        "hwnd": 65912,
+        "title": "Program Manager",
+        "app": "shell",
+        "pid": 10704
+      },
+      {
+        "hwnd": 263176,
+        "title": "查找 Git 上的 Freefall — DeepSeek Harness",
+        "app": "other",
+        "pid": 3420
+      }
+    ]
+  },
+  "notes": [
+    "清理只关“非基线”的计算器/资源管理器窗口：先 PostMessage WM_CLOSE，最多 3 轮；计算器残留且基线无计算器时才 taskkill CalculatorApp.exe/Calculator.exe；绝不杀 explorer.exe 外壳，绝不关基线窗口（DSH/Notepad/用户已有 explorer/calc）。",
+    "未知新应用（如 Notepad/微信/浏览器）不会被 evaluator 关闭（避免碰用户数据）；它会在该任务判 unexpected_window 并保留到后续任务，后续任务以 ignored_hwnd 方式忽略并给出 lingering_window_ignored 警告，因此一次误开不会级联污染全部任务，但评测结束后需人工检查并关闭。",
+    "文件快照覆盖整个 _work 递归树（path/type/size/mtime_ns/sha256）+ 各文件任务目标目录；任何写入/删除/改名/改内容都会判 files_changed / protected_files_changed。",
+    "计算器最终显示值来自 UI Automation 的 CalculatorResults 文本（显示为 N），为可选独立证据：可读且数值不符 → calc_display_mismatch；UIA 不可用/解析失败只告警不判失败。",
+    "get_foreground 使用 evaluator 自开的 explorer.exe /n 安全窗口（_work\\v2_eval_samples），置前后读取 GetForegroundWindow 实际标题；答案需含真实标题（去掉“ - 文件资源管理器”后缀）或 标题特征片段 + 应用关键词（如 v2_eval_samples + 文件资源管理器/Explorer）。",
+    "trace 审计会检查是否调用了 open_app/close_app/calculator_compute/explorer_list(open=true) 打开不在 allowed_new_apps 的应用；即使误开后已关闭也会被 trace 抓到（unexpected_app_tool）。",
+    "实时评测要求独占桌面：其它 agent/用户不要同时打开计算器、资源管理器或改 _work；否则可能被判 unexpected_window / 文件改动。"
+  ],
+  "argv": [
+    "--models",
+    "qwen3.8-max",
+    "--tasks",
+    "calc_12_34,get_foreground",
+    "--timeout",
+    "120",
+    "--repeats",
+    "1",
+    "--json-out",
+    "eval\\out\\pilot2.json",
+    "--md-out",
+    "eval\\out\\pilot2.md"
+  ]
+}

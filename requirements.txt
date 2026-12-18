@@ -1,0 +1,8 @@
+# Luozi v2 prototype uses the existing Luozi venv in this workspace.
+# Runtime dependencies (already installed there):
+requests>=2.31
+uiautomation>=2.0
+Pillow>=10
+mss>=9
+# keyring optional (API key fallback: env / Windows user env / Credential Manager)
+keyring>=25

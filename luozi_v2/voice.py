@@ -12,10 +12,19 @@ What this module does
   planner + deterministic ``ToolBox`` tools) and prints the answer.  Blocking
   orchestrator work runs in a daemon thread while the event loop keeps
   draining realtime events and can still be stopped with Ctrl+C.
-* Single task at a time: while a task is running, microphone capture is
-  paused (chunks are dropped, nothing is sent to the realtime model) and any
-  late/unsolicited transcript is ignored.  Listening resumes when the task
-  finishes.
+* One task executes at a time, but the front desk **keeps listening** while
+  it runs: a new final transcript heard during execution is remembered in a
+  FIFO queue (``[排队]``) and started automatically when the current task
+  finishes (``[排队执行]``).  A failed task does not block the queue.  The
+  audio stream (microphone or WAV replay) keeps flowing during execution;
+  partial transcripts stay hidden and ``speech_started`` is not shown then.
+  ``--no-queue`` restores the legacy behaviour (pause capture + ignore
+  speech heard while executing).
+* Applications stay open by default: ``ToolBox.cleanup()`` is **not** called
+  per task or at exit unless ``--cleanup`` is given explicitly (``--keep-open``
+  is kept as a backwards-compatible no-op).  Apps are then only closed when
+  the task itself asks to close them.  ``--cleanup`` is opt-in for both the
+  per-task and the exit cleanup (and sets ``ToolBox(auto_cleanup=True)``).
 * ``--text "..."`` injects text directly into the same Orchestrator pipeline
   for debugging (honestly labelled; it does not touch voice).
 * ``--transcribe-only`` validates the ASR front desk alone (no orchestrator,
@@ -602,15 +611,24 @@ async def call_orchestrator_async(orchestrator: Any, task: str, *, prior_turns: 
 
 
 class VoiceFrontDesk:
-    """Single-task voice front desk: realtime transcript -> Orchestrator -> answer.
+    """Voice front desk: realtime transcript -> Orchestrator -> answer.
 
-    State is deliberately simple::
+    Default (``queue_tasks=True``)::
 
-        LISTENING --(final transcript)--> EXECUTING --(orchestrator done)--> LISTENING
-                                        +--(Ctrl+C / stop)--> CLOSED
+        LISTENING --(final)--> EXECUTING --(done, queue empty)--> LISTENING
+                          ^        |
+                          |        +--(final during execution)--> FIFO queue
+                          +--(done, queue non-empty)--> EXECUTING next queued task
 
-    While EXECUTING the audio source is paused (mic chunks dropped / WAV
-    replay held), the pump is gated, and any transcript final is ignored.
+    The microphone / WAV stream keeps flowing while a task executes; finals
+    heard during execution are appended to ``self._queued`` and executed one
+    by one in FIFO order after the current task ends (also after a failed
+    task).  ``--no-queue`` restores the legacy behaviour: the source is
+    paused/gated while executing and finals heard then are ignored.
+
+    Applications are not closed automatically.  Set ``cleanup_each_turn=True``
+    (CLI ``--cleanup``) to call ``ToolBox.cleanup()`` after every task; the CLI
+    also calls it once at exit only when ``--cleanup`` is given.
     """
 
     def __init__(
@@ -624,7 +642,8 @@ class VoiceFrontDesk:
         max_turns: int = 0,
         settle_s: float = 1.2,
         no_speech_grace_s: float = 10.0,
-        cleanup_each_turn: bool = True,
+        queue_tasks: bool = True,
+        cleanup_each_turn: bool = False,
         toolbox: Any = None,
         show_partials: bool = False,
         mode: str = "voice",
@@ -642,6 +661,7 @@ class VoiceFrontDesk:
         self._max_turns = max(0, int(max_turns or 0))
         self._settle_s = max(0.0, float(settle_s))
         self._no_speech_grace_s = max(0.0, float(no_speech_grace_s))
+        self._queue_enabled = bool(queue_tasks)
         self._cleanup_each_turn = bool(cleanup_each_turn)
         self._toolbox = toolbox
         self._mode = mode
@@ -659,6 +679,11 @@ class VoiceFrontDesk:
         self._acks: list[str] = []
         self._tool_call_attempts: list[dict[str, Any]] = []
         self._prior_turns: list[dict[str, Any]] = []
+        # FIFO tasks remembered while another task is executing.
+        self._queued: list[dict[str, Any]] = []
+        self._queued_events: list[dict[str, Any]] = []
+        self._queue_dropped: list[str] = []
+        self._queue_order = 0
 
         self._done = asyncio.Event()
         self._listen_gate = asyncio.Event()
@@ -797,28 +822,60 @@ class VoiceFrontDesk:
             return
         if self._stopping or self._done.is_set():
             return
-        if self._max_turns > 0:
-            if self._transcribe_only and self._final_count >= self._max_turns:
-                self._ignored.append(text)
-                return
-            if not self._transcribe_only and not self._executing and len(self._turns) >= self._max_turns:
-                self._ignored.append(text)
-                return
-        self._final_count += 1
         now = time.monotonic()
-        self._last_final_at = now
-        if self._first_final_at is None:
-            self._first_final_at = now
-        self._say(f"[听到] {text}")
+        executing = self._executing or self._task is not None
 
         if self._transcribe_only:
+            if self._max_turns > 0 and self._final_count >= self._max_turns:
+                self._ignored.append(text)
+                return
+            self._final_count += 1
+            self._last_final_at = now
+            if self._first_final_at is None:
+                self._first_final_at = now
+            self._say(f"[听到] {text}")
             self._transcripts.append(text)
             if self._max_turns > 0 and self._final_count >= self._max_turns:
                 self._complete("max_turns", 0)
             return
 
-        if self._executing or self._task is not None:
-            # Single task at a time: never start a second task / never queue.
+        # Safety guard: the cap is already reached while listening (normally
+        # the desk has completed by then).  Never start or queue past the cap.
+        if not executing and self._max_turns > 0 and len(self._turns) >= self._max_turns:
+            self._ignored.append(text)
+            return
+
+        self._final_count += 1
+        self._last_final_at = now
+        if self._first_final_at is None:
+            self._first_final_at = now
+        self._say(f"[听到] {text}")
+
+        if executing:
+            if self._queue_enabled:
+                # Planned tasks = finished + the running one + already queued.
+                planned = len(self._turns) + 1 + len(self._queued)
+                if self._max_turns > 0 and planned >= self._max_turns:
+                    self._queue_dropped.append(text)
+                    self._say(f"[忽略] 已达到 --max-turns={self._max_turns}，不再记住新任务：{text}")
+                    return
+                self._queue_order += 1
+                event: dict[str, Any] = {
+                    "order": self._queue_order,
+                    "text": text,
+                    "queued_at": round(time.time(), 3),
+                    "turn": None,
+                    "executed": False,
+                    "success": None,
+                    "cancelled": False,
+                    "dropped": False,
+                    "drop_reason": None,
+                }
+                self._queued.append(event)
+                self._queued_events.append(event)
+                self._say(f"[排队] 已记住下一个任务（当前完成后自动执行）：{text}（待执行 {len(self._queued)} 条）")
+                return
+            # --no-queue: legacy behaviour, ignore speech heard during a task.
             self._ignored.append(text)
             self._say("[忽略] 任务执行中，已暂停监听；这条语音不会执行，也不会排队。")
             return
@@ -830,13 +887,19 @@ class VoiceFrontDesk:
     def _begin_task(self, text: str) -> None:
         self._task_seq += 1
         self._executing = True
-        self._listen_gate.clear()
-        try:
-            self._source.pause()
-        except Exception:  # noqa: BLE001
-            pass
+        if not self._queue_enabled:
+            # Legacy --no-queue: pause capture + gate the audio pump while the
+            # task runs so no new speech reaches the realtime model.
+            self._listen_gate.clear()
+            try:
+                self._source.pause()
+            except Exception:  # noqa: BLE001
+                pass
         self._say(f"[正在执行] {text}")
-        self._say("[暂停监听] 任务执行期间不采集/不发送语音，新语音会被忽略；按 Ctrl+C 可停止。")
+        if self._queue_enabled:
+            self._say("[继续监听] 任务执行期间继续听；你说的话会记为下一个任务，当前完成后按顺序自动执行；Ctrl+C 停止。")
+        else:
+            self._say("[暂停监听] 任务执行期间不采集/不发送语音，新语音会被忽略；按 Ctrl+C 可停止。")
         self._task = asyncio.create_task(self._execute_task(text, self._task_seq), name=f"luozi-voice-task-{self._task_seq}")
 
     async def _execute_task(self, text: str, seq: int) -> None:
@@ -894,19 +957,73 @@ class VoiceFrontDesk:
             self._executing = False
             self._task_done_at = self._last_task_done_at = time.monotonic()
             self._task = None
-            if not self._stopping:
-                reached_cap = self._max_turns > 0 and len(self._turns) >= self._max_turns
-                if reached_cap:
-                    # Stop immediately: never start another task beyond --max-turns.
-                    self._complete("max_turns", 0)
+            self._mark_queued_event_done(seq, entry)
+            if not self._stopping and not entry.get("cancelled"):
+                if self._queue_enabled:
+                    # Default: a failed/successful task both hand over to the
+                    # next queued task (FIFO), then resume/finish.
+                    self._after_task_queue_mode()
                 else:
-                    try:
-                        self._source.resume()
-                    except Exception:  # noqa: BLE001
-                        pass
-                    self._listen_gate.set()
-                if not self._completed and not reached_cap:
-                    self._say(f"[正在听] 任务结束，恢复监听（已完成 {len(self._turns)} 轮）。")
+                    reached_cap = self._max_turns > 0 and len(self._turns) >= self._max_turns
+                    if reached_cap:
+                        # Stop immediately: never start another task beyond --max-turns.
+                        self._drop_remaining_queue("max_turns")
+                        self._complete("max_turns", 0)
+                    else:
+                        try:
+                            self._source.resume()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        self._listen_gate.set()
+                        self._say(f"[正在听] 任务结束，恢复监听（已完成 {len(self._turns)} 轮）。")
+
+    def _after_task_queue_mode(self) -> None:
+        """Default queue mode: start the next queued task (FIFO) or resume/finish."""
+        reached_cap = self._max_turns > 0 and len(self._turns) >= self._max_turns
+        if reached_cap:
+            # Cap reached: drop anything still queued and complete immediately.
+            self._drop_remaining_queue("max_turns")
+            self._complete("max_turns", 0)
+            return
+        if self._queued:
+            event = self._queued.pop(0)
+            event["turn"] = self._task_seq + 1
+            event["executed"] = True
+            self._transcripts.append(event["text"])
+            self._say(f"[排队执行] 执行下一个任务（第 {event['order']} 条排队）：{event['text']}")
+            self._begin_task(event["text"])
+            return
+        # No queued work: we were listening the whole time; the watcher completes
+        # on EOF/stop/max-turns.
+        self._say(f"[正在听] 任务结束，恢复监听（已完成 {len(self._turns)} 轮）。")
+
+    def _mark_queued_event_done(self, seq: int, entry: dict[str, Any]) -> None:
+        """Attach outcome info to a queued-task event whose task just ended."""
+        for event in self._queued_events:
+            if event.get("turn") == seq:
+                event["success"] = bool(entry.get("success"))
+                event["cancelled"] = bool(entry.get("cancelled"))
+                event["steps"] = _to_int(entry.get("steps"))
+                event["elapsed_s"] = _to_float(entry.get("elapsed_s"))
+                if entry.get("error"):
+                    event["error"] = str(entry.get("error"))[:300]
+                break
+
+    def _drop_remaining_queue(self, reason: str) -> None:
+        """Forfeit queued tasks that will never run (max-turns / stop / close)."""
+        pending, self._queued = self._queued, []
+        if not pending:
+            return
+        for event in pending:
+            event["dropped"] = True
+            event["drop_reason"] = reason
+            event["executed"] = False
+            self._queue_dropped.append(event["text"])
+        texts = "；".join(str(e["text"]) for e in pending)
+        if reason == "max_turns":
+            self._say(f"[队列丢弃] 已达到 --max-turns={self._max_turns}，未执行 {len(pending)} 条排队任务：{texts}")
+        else:
+            self._say(f"[停止] 已放弃 {len(pending)} 条排队任务（{reason}）：{texts}")
 
     async def _cleanup_owned(self) -> None:
         """Close windows/browser owned by this ToolBox after each task (best effort)."""
@@ -997,12 +1114,13 @@ class VoiceFrontDesk:
                 return ("eof", 0)
             return None
 
-        # ---- normal (one task at a time) mode
-        if max_turns > 0 and not self._executing and self._task is None and len(self._turns) >= max_turns:
+        # ---- normal mode (one task at a time, with optional FIFO queue)
+        if self._executing or self._task is not None or self._queued:
+            # Still working or queued follow-ups remain: never exit early.
+            return None
+        if max_turns > 0 and len(self._turns) >= max_turns:
             return ("max_turns", 0)
         if not self._input_done:
-            return None
-        if self._executing or self._task is not None:
             return None
         if self._turns:
             last = max(self._input_done_at, self._last_task_done_at or 0.0, self._last_final_at or 0.0)
@@ -1083,6 +1201,9 @@ class VoiceFrontDesk:
                 await task
             except BaseException:  # noqa: BLE001 - includes CancelledError
                 pass
+        # Stopped / fatal / closed: never execute or keep pending queued tasks.
+        if self._queued:
+            self._drop_remaining_queue("stopped")
         try:
             await self._client.close()
         except Exception:  # noqa: BLE001
@@ -1114,6 +1235,10 @@ class VoiceFrontDesk:
             "success": bool(success),
             "turns": turns,
             "transcripts": list(self._transcripts),
+            # transcribe-only has no task pipeline, so no queue either.
+            "queue_enabled": bool(self._queue_enabled) and not self._transcribe_only,
+            "queued_tasks": [dict(e) for e in self._queued_events],
+            "queue_dropped": list(self._queue_dropped),
             "ignored_while_executing": list(self._ignored),
             "acks": list(self._acks),
             "tool_call_attempts": len(self._tool_call_attempts),
@@ -1139,17 +1264,19 @@ class VoiceFrontDesk:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="python -m luozi_v2.voice",
-        description="Luozi v2 实时语音前厅：Qwen Realtime 只负责听写，任务交给 v2 Orchestrator（单任务、执行中暂停监听、Ctrl+C 停止）。",
+        description="Luozi v2 实时语音前厅：Qwen Realtime 只负责听写，任务交给 v2 Orchestrator（一次执行一个任务；执行中继续监听，把下一任务按 FIFO 排队，当前完成后自动执行；默认不自动关闭应用；Ctrl+C 停止）。",
     )
     p.add_argument("--model", default=None, help="Orchestrator planner 模型（默认取 LUOZI_V2_MODEL / qwen3.8-max；推荐 qwen3.8-flash 更快）")
     p.add_argument("--max-steps", type=int, default=8, help="Orchestrator 单任务最多工具步数（默认 8）")
-    p.add_argument("--max-turns", type=int, default=0, help="最多处理几个任务后退出（0=不限；音频文件模式默认回放完自动退出）")
+    p.add_argument("--max-turns", type=int, default=0, help="最多执行几个任务后退出（0=不限；执行中排队也受此上限约束；音频文件模式默认回放完自动退出）")
     p.add_argument("--audio-file", default=None, help="回放 16k（或任意采样率 16-bit PCM）WAV 作为音频流，测试/无麦克风；转写→任务→答案后退出")
     p.add_argument("--text", default=None, help="调试：跳过语音，直接把文本注入同一 Orchestrator 流程（非语音）")
     p.add_argument("--transcribe-only", action="store_true", help="只连接实时前厅并打印转写，不调用 Orchestrator、不操作桌面")
     p.add_argument("--trace-dir", default="", help="Orchestrator/ToolBox trace 目录（默认 <luozi-v2>/eval/out/traces）")
     p.add_argument("--json", action="store_true", help="结束时在 stdout 额外打印一行 JSON 摘要")
-    p.add_argument("--keep-open", action="store_true", help="不自动清理每个任务打开的计算器/资源管理器/浏览器（默认每任务结束调用 ToolBox.cleanup()；退出时仍会清理）")
+    p.add_argument("--cleanup", action="store_true", help="显式开启自动清理：每任务结束及退出时调用 ToolBox.cleanup() 关闭本实例拥有的应用/浏览器，并向 ToolBox 传 auto_cleanup=True（默认不清理，应用保持打开）")
+    p.add_argument("--keep-open", action="store_true", help="兼容旧参数：现在默认即保留应用/不自动清理；仅 --cleanup 时才清理（--cleanup 优先）")
+    p.add_argument("--no-queue", action="store_true", help="旧行为：任务执行中暂停监听并忽略新语音（默认执行中继续监听，把下一任务按 FIFO 排队，当前完成后自动执行）")
     p.add_argument("--input-device", default="", help="sounddevice 输入设备名或索引（默认系统默认麦克风）")
     p.add_argument("--block-ms", type=int, default=100, help="音频块时长毫秒（默认 100）")
     p.add_argument("--file-speed", type=float, default=1.0, help="WAV 回放倍速（默认 1.0=实时；0=尽可能快，仅调试）")
@@ -1200,7 +1327,26 @@ def _make_orchestrator(
         raise RuntimeError("未配置 DASHSCOPE_API_KEY（环境变量/Windows 用户环境变量/凭据管理器均未找到）")
     client = LLMClient(api_key=key, model=model, timeout=90.0)
     planner = Planner(client=client, model=model)
-    toolbox = ToolBox(trace_dir=trace_dir)
+    cleanup_opt_in = bool(getattr(args, "cleanup", False))
+    # ToolBox gained an ``auto_cleanup`` flag (default False: keep apps open on
+    # exit).  Pass it only when the installed ToolBox accepts it so voice.py
+    # keeps working with an older tools.py during parallel development.
+    toolbox_kwargs: dict[str, Any] = {"trace_dir": trace_dir}
+    try:
+        import inspect
+
+        params = inspect.signature(ToolBox.__init__).parameters
+        accepts_kwargs = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+        if "auto_cleanup" in params or accepts_kwargs:
+            toolbox_kwargs["auto_cleanup"] = cleanup_opt_in
+    except (TypeError, ValueError):
+        toolbox_kwargs["auto_cleanup"] = cleanup_opt_in
+    try:
+        toolbox = ToolBox(**toolbox_kwargs)
+    except TypeError:
+        # Very old ToolBox without auto_cleanup: retry without it.
+        toolbox_kwargs.pop("auto_cleanup", None)
+        toolbox = ToolBox(**toolbox_kwargs)
     orch = Orchestrator(toolbox, planner, model=model, max_steps=args.max_steps, trace_dir=trace_dir, on_step=on_step)
     return orch, toolbox, model
 
@@ -1247,7 +1393,7 @@ async def _run_text_mode(args: argparse.Namespace, console: Console, factory: Ca
         for line in result_lines(entry):
             console.line(line)
     finally:
-        if toolbox is not None:
+        if toolbox is not None and bool(getattr(args, "cleanup", False)):
             try:
                 res = await asyncio.to_thread(toolbox.cleanup)
                 if isinstance(res, dict):
@@ -1264,6 +1410,9 @@ async def _run_text_mode(args: argparse.Namespace, console: Console, factory: Ca
         "success": bool(entry["success"]),
         "turns": [entry],
         "transcripts": [text],
+        "queue_enabled": False,
+        "queued_tasks": [],
+        "queue_dropped": [],
         "ignored_while_executing": [],
         "acks": [],
         "tool_call_attempts": 0,
@@ -1353,7 +1502,8 @@ async def _run_voice_mode(
             max_turns=args.max_turns,
             settle_s=args.settle_s,
             no_speech_grace_s=args.no_speech_grace_s,
-            cleanup_each_turn=not bool(args.keep_open),
+            queue_tasks=not bool(getattr(args, "no_queue", False)),
+            cleanup_each_turn=bool(args.cleanup),
             toolbox=toolbox,
             show_partials=bool(show_partials),
             mode=mode,
@@ -1374,7 +1524,7 @@ async def _run_voice_mode(
                 summary["reason"] = "error"
             summary["exit_code"] = 1
     finally:
-        if toolbox is not None:
+        if toolbox is not None and bool(getattr(args, "cleanup", False)):
             try:
                 await asyncio.to_thread(toolbox.cleanup)
             except Exception:  # noqa: BLE001

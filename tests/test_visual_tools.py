@@ -990,7 +990,7 @@ class VisualClickOfflineTests(unittest.TestCase):
             self.assertIn("visual_click", T.TOOL_NAMES)
             self.assertEqual(set(T._TOOL_HANDLERS), set(T.TOOL_NAMES))
             self.assertEqual(T._TOOL_HANDLERS["visual_click"], "_tool_visual_click")
-            self.assertEqual(len(T.TOOL_NAMES), 25)
+            self.assertEqual(len(T.TOOL_NAMES), 26)
             self.assertIs(tb._visual.browser, tb._browser)
             # missing target -> 参数错误 without touching browser/model/desktop
             r = assert_uniform(self, tb.execute("visual_click", {}))

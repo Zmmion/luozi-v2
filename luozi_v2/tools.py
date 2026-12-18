@@ -50,7 +50,7 @@ from typing import Any, Iterable, Sequence
 
 from . import _winhelp as W
 from .browser_tools import BrowserTools
-from .visual_tools import VisualTools
+from .visual_tools import VisualTools, click_physical
 
 DEFAULT_MAX_CHARS = 3000
 MAX_MAX_CHARS = 20000
@@ -85,6 +85,7 @@ TOOL_NAMES: tuple[str, ...] = (
     "browser_click",
     "browser_close",
     "visual_click",
+    "wechat_enter",
     "read_window",
     "press_keys",
     "type_text",
@@ -113,6 +114,7 @@ _TOOL_HANDLERS: dict[str, str] = {
     "browser_click": "_tool_browser_click",
     "browser_close": "_tool_browser_close",
     "visual_click": "_tool_visual_click",
+    "wechat_enter": "_tool_wechat_enter",
     "read_window": "_tool_read_window",
     "press_keys": "_tool_press_keys",
     "type_text": "_tool_type_text",
@@ -776,6 +778,22 @@ def _looks_like_uninstaller(title: Any) -> bool:
     return any(token in folded for token in ("卸载", "uninstall", "修复安装", "repair install", "repair uninstall"))
 
 
+def _wechat_ui_state(text: Any) -> str:
+    """Classify WeChat's landing/entering/main UI from its UIA text (read-only)."""
+    t = str(text or "")
+    if "进入微信" not in t and any(k in t for k in ("通讯录", "聊天", "文件传输助手", "朋友圈", "收藏")):
+        return "main"
+    if "正在进入" in t:
+        return "entering"
+    if "进入微信" in t or "切换账号" in t:
+        return "landing"
+    # WeChat's main window (after entering) exposes only this UIA skeleton,
+    # not chat text.  Treat it as the main UI: the landing button is gone.
+    if "MMUIRenderSubWindowHW" in t and ("微信" in t or "Weixin" in t or "WeChat" in t):
+        return "main_skeleton"
+    return "unknown"
+
+
 def _resolve_wechat_launch() -> tuple[str, str] | None:
     """Locate a WeChat executable or Start Menu shortcut (``("exe"|"lnk", path)``)."""
 
@@ -910,6 +928,8 @@ def _cleanup_at_exit() -> None:
         return
     for box in boxes:
         try:
+            if not bool(getattr(box, "auto_cleanup", True)):
+                continue
             if box.owned_hwnds or box._has_browser_activity():
                 box.cleanup()
         except BaseException:  # noqa: BLE001 - never raise during interpreter shutdown
@@ -945,7 +965,7 @@ class ToolBox:
     ``sandbox_root`` (default ``<v2>/_sandbox``; env ``LUOZI_V2_SANDBOX``).
     """
 
-    def __init__(self, *, trace_dir: Any = None, sandbox_root: Any = None) -> None:
+    def __init__(self, *, trace_dir: Any = None, sandbox_root: Any = None, auto_cleanup: bool = False) -> None:
         self.trace_dir: Path | None = None
         if trace_dir not in (None, ""):
             try:
@@ -959,7 +979,9 @@ class ToolBox:
         self._visual = VisualTools(browser=self._browser)
         self._lock = threading.RLock()
         self._trace_lock = threading.Lock()
-        _register_atexit(self)
+        self.auto_cleanup = bool(auto_cleanup)
+        if self.auto_cleanup:
+            _register_atexit(self)
 
     def _has_browser_activity(self) -> bool:
         try:
@@ -1298,9 +1320,37 @@ class ToolBox:
             target = existing[0]
             hwnd = int(target["hwnd"])
             focus_ok = W.foreground_hwnd() == hwnd or W.focus_window(hwnd, 2.5)
+            relaunched = False
+            if key == "wechat" and not focus_ok:
+                # A WeChat main window can be tucked behind/tray with a stale
+                # skeleton; launching the shortcut again restores it.  Try that
+                # once before reporting a focus failure.
+                try:
+                    self._launch_app("wechat")
+                    relaunched = True
+                except Exception:  # noqa: BLE001
+                    pass
+                deadline2 = time.monotonic() + 4.5
+                while time.monotonic() < deadline2:
+                    time.sleep(0.35)
+                    wins2 = self._app_windows("wechat")
+                    fg2 = W.foreground_hwnd()
+                    cand = next((w for w in wins2 if int(w["hwnd"]) == fg2), None)
+                    if cand is not None:
+                        hwnd = int(cand["hwnd"])
+                        focus_ok = True
+                        break
+                    if wins2:
+                        try:
+                            if W.focus_window(int(wins2[0]["hwnd"]), 1.2):
+                                hwnd = int(wins2[0]["hwnd"])
+                                focus_ok = True
+                                break
+                        except Exception:  # noqa: BLE001
+                            pass
             fresh = W.window_info(hwnd)
             window = {"hwnd": hwnd, "title": str(fresh.get("title") or target.get("title") or "")}
-            data = {"app": key, "window": window, "already_running": True, "foreground": bool(focus_ok)}
+            data = {"app": key, "window": window, "already_running": True, "foreground": bool(focus_ok), "relaunched": relaunched}
             if focus_ok:
                 self._adopt_owned(hwnd, key)
                 summary = f"{label}已在运行，已聚焦窗口「{window['title']}」（hwnd={hwnd}）"
@@ -2499,6 +2549,173 @@ class ToolBox:
             f"（hwnd={hwnd}）；控件存在且动作已派发，但未做业务状态断言，请用 get_state/read_window 观察结果"
         )
         return _result(True, False, summary, data)
+
+    def _tool_wechat_enter(self, args: dict) -> dict:
+        """Click WeChat's landing-page “进入微信” button with a REAL mouse click.
+
+        WeChat reports ``ButtonControl 进入微信`` in UIA, but UIA Invoke does
+        nothing for this custom-drawn button (observed: Invoke returns success
+        yet the window stays on 进入微信 / 切换账号).  So this skill locates
+        the button with UIA, focuses the WeChat window, sends a physical
+        SetCursorPos + mouse_event left click at the button centre, then polls
+        the UIA text until the main UI appears.  It only clicks this one entry
+        button; it never reads/sends chats and never clicks message content.
+        """
+
+        raw_wait = args.get("wait_s", 25)
+        try:
+            wait_s = float(raw_wait)
+        except (TypeError, ValueError):
+            raise ToolArgError("wait_s 必须是数字（秒）")
+        wait_s = max(3.0, min(90.0, wait_s))
+        wins = self._app_windows("wechat")
+        if not wins:
+            message = "未找到微信窗口；请先调用 open_app 打开微信，再进入微信。"
+            return _result(False, False, message, {"window": None, "state": "no_window"}, message)
+        window = wins[0]
+        hwnd = int(window["hwnd"])
+        started = time.monotonic()
+        data: dict[str, Any] = {
+            "window_before": {"hwnd": hwnd, "title": str(window.get("title") or "")},
+            "clicked_button": None,
+            "point_px": None,
+            "click": None,
+            "state_before": "unknown",
+            "state_after": "unknown",
+            "waited_s": 0.0,
+            "note": "wechat_enter 只点击欢迎页的「进入微信」按钮；不读取/不发送聊天消息。",
+        }
+
+        def _focus() -> bool:
+            try:
+                if W.foreground_hwnd() == hwnd:
+                    return True
+                W.focus_window(hwnd, 2.0)
+                time.sleep(0.25)
+                return W.foreground_hwnd() == hwnd
+            except Exception:  # noqa: BLE001
+                return False
+
+        try:
+            before_text = W.uia_read_text(hwnd, max_chars=2000, timeout=6.0)
+        except Exception as exc:  # noqa: BLE001
+            message = f"读取微信窗口状态失败：{exc}"
+            return _result(False, False, message, data, str(exc))
+        state_before = _wechat_ui_state(before_text)
+        data["state_before"] = state_before
+
+        if state_before in ("main", "main_skeleton"):
+            data.update({"state_after": state_before, "already_entered": True})
+            return _result(
+                True,
+                True,
+                "微信已经处于主界面（无需再点「进入微信」）。",
+                data,
+            )
+
+        button: dict[str, Any] | None = None
+        if state_before != "entering":
+            try:
+                matches = W.uia_find(
+                    hwnd,
+                    name="进入微信",
+                    control_type="Button",
+                    exact=True,
+                    max_results=5,
+                    timeout=8.0,
+                )
+            except Exception as exc:  # noqa: BLE001
+                message = f"在微信窗口中查找「进入微信」按钮失败：{exc}"
+                return _result(False, False, message, data, str(exc))
+            button = next(
+                (m for m in matches if "Button" in str(m.get("control_type") or "")),
+                matches[0] if matches else None,
+            )
+            if button is None:
+                message = (
+                    "微信窗口里没有找到可点击的「进入微信」按钮"
+                    f"（当前 UIA 状态：{state_before}）；请先观察微信窗口或确认已登录。"
+                )
+                return _result(False, False, message, data, message)
+            rect = button.get("rect") if isinstance(button.get("rect"), dict) else {}
+            try:
+                bx = float(rect.get("x")); by = float(rect.get("y"))
+                bw = float(rect.get("width")); bh = float(rect.get("height"))
+            except (TypeError, ValueError):
+                bx = by = bw = bh = 0.0
+            if bw <= 0 or bh <= 0:
+                message = "「进入微信」按钮的 UIA 矩形无效，无法定位点击位置。"
+                return _result(False, False, message, data, message)
+            px = int(round(bx + bw / 2.0))
+            py = int(round(by + bh / 2.0))
+            if not _focus():
+                message = "无法把微信窗口切到前台，已取消点击（避免误点其它窗口）。"
+                return _result(False, False, message, data, message)
+            # Re-read foreground immediately before the physical click.
+            if W.foreground_hwnd() != hwnd:
+                message = "点击前微信窗口失去前台，已取消点击（避免误点其它窗口）。"
+                return _result(False, False, message, data, message)
+            try:
+                clicked = click_physical(px, py)
+            except Exception as exc:  # noqa: BLE001
+                message = f"向微信「进入微信」按钮发送真实鼠标点击失败：{exc}"
+                return _result(False, False, message, data, str(exc))
+            data.update(
+                {
+                    "clicked_button": {
+                        "name": button.get("name"),
+                        "control_type": button.get("control_type"),
+                        "rect": rect,
+                    },
+                    "point_px": {"x": px, "y": py},
+                    "click": clicked,
+                }
+            )
+            time.sleep(0.5)
+        else:
+            data["note"] = "微信已显示「正在进入」，无需再次点击；等待主界面出现。"
+
+        # Poll UIA text for the main UI.  WeChat may take several seconds to
+        # load after “正在进入”; a fresh window can appear.
+        deadline = time.monotonic() + wait_s
+        last_state = state_before
+        last_hwnd = hwnd
+        last_title = str(window.get("title") or "")
+        while time.monotonic() < deadline:
+            try:
+                cur_wins = self._app_windows("wechat")
+                if cur_wins:
+                    last_hwnd = int(cur_wins[0]["hwnd"])
+                    last_title = str(cur_wins[0].get("title") or "")
+                txt = W.uia_read_text(last_hwnd, max_chars=2000, timeout=6.0)
+                last_state = _wechat_ui_state(txt)
+            except Exception:  # noqa: BLE001
+                last_state = "unknown"
+            if last_state in ("main", "main_skeleton"):
+                break
+            time.sleep(0.6)
+        data["state_after"] = last_state
+        data["window_after"] = {"hwnd": last_hwnd, "title": last_title}
+        data["waited_s"] = round(time.monotonic() - started, 2)
+        if last_state in ("main", "main_skeleton"):
+            return _result(
+                True,
+                True,
+                f"已用真实鼠标点击微信「进入微信」按钮并确认进入主界面（{data['waited_s']}s）；"
+                "主界面 UIA 只暴露窗口骨架属正常（微信自绘界面）。",
+                data,
+            )
+        if last_state == "entering":
+            message = (
+                f"已用真实鼠标点击「进入微信」，微信显示「正在进入」，但等待 {wait_s:g}s 内尚未确认主界面"
+                "（可能登录/加载较慢）；请观察微信窗口，不要重复狂点。"
+            )
+            return _result(True, False, message, data)
+        message = (
+            f"已用真实鼠标点击「进入微信」，但等待 {wait_s:g}s 后仍未见主界面（当前状态：{last_state}）；"
+            "可能未点中、仍在登录或需要人工处理；请观察窗口后再决定是否重试。"
+        )
+        return _result(True, False, message, data)
 
     def _tool_uia_set_text(self, args: dict) -> dict:
         if "text" not in args or args.get("text") is None:

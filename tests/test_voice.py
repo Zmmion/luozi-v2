@@ -22,9 +22,11 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 import wave
 from pathlib import Path
@@ -32,6 +34,9 @@ from unittest import mock
 
 import numpy as np
 
+import luozi_v2.llm as llm_mod
+import luozi_v2.orchestrator as orchestrator_mod
+import luozi_v2.planner as planner_mod
 from luozi_v2 import voice
 from luozi_v2.voice import (
     Console,
@@ -427,7 +432,7 @@ class FrontDeskTests(unittest.IsolatedAsyncioTestCase):
             "[前厅] 会话配置已生效：tools=[]、tool_choice=none",
             "[听到] 打开计算器，计算 12 加 34，告诉我结果。",
             "[正在执行] 打开计算器，计算 12 加 34，告诉我结果。",
-            "[暂停监听]",
+            "[继续监听] 任务执行期间继续听",
             "[结果] 12 + 34 = 46",
             "[统计] success=true steps=1 elapsed=0.1s",
             "[正在听] 任务结束，恢复监听（已完成 1 轮）。",
@@ -441,10 +446,14 @@ class FrontDeskTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(summary["turns"]), 1)
         self.assertEqual(summary["turns"][0]["answer"], "12 + 34 = 46")
         self.assertEqual(summary["transcripts"], ["打开计算器，计算 12 加 34，告诉我结果。"])
+        self.assertTrue(summary["queue_enabled"])
+        self.assertEqual(summary["queued_tasks"], [])
+        self.assertEqual(summary["queue_dropped"], [])
+        self.assertEqual(summary["ignored_while_executing"], [])
         self.assertGreaterEqual(client.closed, 1)
         self.assertTrue(source.stopped)
 
-    async def test_audio_paused_and_new_speech_ignored_while_executing(self):
+    async def test_no_queue_pauses_audio_and_ignores_new_speech_while_executing(self):
         client = FakeClient()
         lines: list[str] = []
         gate = threading.Event()
@@ -464,7 +473,8 @@ class FrontDeskTests(unittest.IsolatedAsyncioTestCase):
             on_start=on_start,
         )
         source = ScriptedSource(endless=True, interval=0.01)
-        desk = make_desk(client, source, orch, lines, settle_s=0.05)
+        # Legacy behaviour: --no-queue pauses the source + ignores speech while executing.
+        desk = make_desk(client, source, orch, lines, settle_s=0.05, queue_tasks=False)
         run_task = asyncio.create_task(desk.run())
         self.assertTrue(await wait_until(lambda: client.connected == 1 and source.started and desk.listening and len(client.sent_audio) >= 3))
 
@@ -501,6 +511,235 @@ class FrontDeskTests(unittest.IsolatedAsyncioTestCase):
         summary = await asyncio.wait_for(run_task, timeout=3)
         self.assertEqual(len(summary["turns"]), 1)
         self.assertEqual(summary["transcripts"], ["打开计算器，计算 12 加 34，告诉我结果。"])
+        self.assertFalse(summary["queue_enabled"])
+        self.assertEqual(summary["queued_tasks"], [])
+        self.assertEqual(summary["queue_dropped"], [])
+        self.assertEqual(summary["ignored_while_executing"], ["顺便打开记事本，清空内容"])
+
+    async def test_queue_next_tasks_while_executing_then_runs_fifo_with_context(self):
+        client = FakeClient()
+        lines: list[str] = []
+        gate = threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def on_start(task):
+            if task != "第一件事":
+                return
+            # While task 1 is blocked in the worker thread, two more instructions arrive.
+            loop.call_soon_threadsafe(client.emit, delta(stash="正在说第二件"))
+            loop.call_soon_threadsafe(client.emit, {"type": "input_audio_buffer.speech_started"})
+            loop.call_soon_threadsafe(client.emit, completed("第二件事", item_id="i2"))
+            loop.call_soon_threadsafe(client.emit, completed("第三件事", item_id="i3"))
+
+        orch = FakeOrchestrator(
+            results=[
+                {"success": True, "answer": "第一件完成", "steps": 1, "elapsed_s": 0.1, "trace": None, "error": None},
+                {"success": True, "answer": "第二件完成", "steps": 2, "elapsed_s": 0.2, "trace": None, "error": None},
+                {"success": True, "answer": "第三件完成", "steps": 3, "elapsed_s": 0.3, "trace": None, "error": None},
+            ],
+            gate=gate,
+            on_start=on_start,
+        )
+        source = ScriptedSource(endless=True, interval=0.01)
+        desk = make_desk(client, source, orch, lines, settle_s=0.05)
+        run_task = asyncio.create_task(desk.run())
+        self.assertTrue(await wait_until(lambda: client.connected == 1 and source.started and desk.listening and len(client.sent_audio) >= 3))
+
+        client.emit(completed("第一件事", item_id="i1"))
+        self.assertTrue(await wait_until(lambda: desk.executing and orch.started.is_set()))
+        # Default queue mode: listening continues while executing.
+        self.assertFalse(source.paused)
+        self.assertEqual(source.pause_calls, 0)
+        self.assertTrue(await wait_until(lambda: len(desk._queued) == 2))
+        sent_now = len(client.sent_audio)
+        await asyncio.sleep(0.25)
+        self.assertGreater(len(client.sent_audio), sent_now, "microphone audio must keep flowing while a task executes")
+        self.assertTrue(desk.executing)
+        self.assertEqual(len(orch.calls), 1)
+        joined = "\n".join(lines)
+        self.assertIn("[继续监听] 任务执行期间继续听", joined)
+        self.assertNotIn("[暂停监听]", joined)
+        self.assertIn("[排队] 已记住下一个任务（当前完成后自动执行）：第二件事（待执行 1 条）", joined)
+        self.assertIn("[排队] 已记住下一个任务（当前完成后自动执行）：第三件事（待执行 2 条）", joined)
+        # partials and speech_started are not displayed during execution
+        self.assertNotIn("正在说第二件", joined)
+        self.assertEqual(joined.count("[正在听] 检测到语音，正在转写…"), 0)
+
+        gate.set()
+        self.assertTrue(await wait_until(lambda: len(desk._turns) == 3 and not desk.executing and desk.listening))
+        self.assertEqual([c["task"] for c in orch.calls], ["第一件事", "第二件事", "第三件事"])
+        self.assertEqual([t["answer"] for t in desk._turns], ["第一件完成", "第二件完成", "第三件完成"])
+        self.assertEqual([t["transcript"] for t in desk._turns], ["第一件事", "第二件事", "第三件事"])
+        self.assertEqual([t["turn"] for t in desk._turns], [1, 2, 3])
+        # prior_turns: task 2 sees task 1, task 3 sees tasks 1+2.
+        self.assertEqual([p["task"] for p in orch.calls[1]["prior_turns"]], ["第一件事"])
+        self.assertEqual(orch.calls[1]["prior_turns"][0]["answer"], "第一件完成")
+        self.assertEqual([p["task"] for p in orch.calls[2]["prior_turns"]], ["第一件事", "第二件事"])
+        self.assertEqual(desk._transcripts, ["第一件事", "第二件事", "第三件事"])
+        joined = "\n".join(lines)
+        self.assertIn("[排队执行] 执行下一个任务（第 1 条排队）：第二件事", joined)
+        self.assertIn("[排队执行] 执行下一个任务（第 2 条排队）：第三件事", joined)
+        self.assertIn("[结果] 第三件完成", joined)
+        self.assertIn("[正在听] 任务结束，恢复监听（已完成 3 轮）。", joined)
+
+        summary_before = desk.summary()
+        self.assertTrue(summary_before["queue_enabled"])
+        self.assertEqual(summary_before["ignored_while_executing"], [])
+        self.assertEqual(summary_before["queue_dropped"], [])
+        queued = summary_before["queued_tasks"]
+        self.assertEqual([q["text"] for q in queued], ["第二件事", "第三件事"])
+        self.assertEqual([q["order"] for q in queued], [1, 2])
+        self.assertEqual([q["executed"] for q in queued], [True, True])
+        self.assertEqual([q["turn"] for q in queued], [2, 3])
+        self.assertEqual([q["success"] for q in queued], [True, True])
+        self.assertEqual([q["dropped"] for q in queued], [False, False])
+        self.assertIsInstance(queued[0]["queued_at"], float)
+
+        desk.stop()
+        summary = await asyncio.wait_for(run_task, timeout=3)
+        self.assertTrue(summary["success"])
+        self.assertEqual(len(summary["turns"]), 3)
+        self.assertEqual(summary["queue_enabled"], True)
+        self.assertEqual(len(summary["queued_tasks"]), 2)
+
+    async def test_queue_respects_max_turns_and_drops_overflow(self):
+        client = FakeClient()
+        lines: list[str] = []
+        gate = threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def on_start(task):
+            if task != "第一件事":
+                return
+            loop.call_soon_threadsafe(client.emit, completed("第二件事", item_id="i2"))
+            loop.call_soon_threadsafe(client.emit, completed("第三件事", item_id="i3"))
+
+        orch = FakeOrchestrator(
+            results=[
+                {"success": True, "answer": "A1", "steps": 1, "elapsed_s": 0.05, "trace": None, "error": None},
+                {"success": True, "answer": "A2", "steps": 2, "elapsed_s": 0.05, "trace": None, "error": None},
+                {"success": True, "answer": "A3", "steps": 3, "elapsed_s": 0.05, "trace": None, "error": None},
+            ],
+            gate=gate,
+            on_start=on_start,
+        )
+        source = ScriptedSource(endless=True, interval=0.01)
+        desk = make_desk(client, source, orch, lines, settle_s=0.05, max_turns=2)
+        run_task = asyncio.create_task(desk.run())
+        self.assertTrue(await wait_until(lambda: desk.listening and len(client.sent_audio) >= 1))
+        client.emit(completed("第一件事", item_id="i1"))
+        self.assertTrue(await wait_until(lambda: desk.executing and orch.started.is_set()))
+        # Second is queued (planned = 1 running + 1 queued = 2 == cap); third is refused.
+        self.assertTrue(await wait_until(lambda: len(desk._queued) == 1 and len(desk._queue_dropped) == 1))
+        self.assertEqual(desk._queued[0]["text"], "第二件事")
+        self.assertEqual(desk._queue_dropped, ["第三件事"])
+        self.assertIn("[忽略] 已达到 --max-turns=2，不再记住新任务：第三件事", "\n".join(lines))
+        gate.set()
+        summary = await asyncio.wait_for(run_task, timeout=4)
+        self.assertEqual(summary["reason"], "max_turns")
+        self.assertEqual(summary["exit_code"], 0)
+        self.assertEqual([c["task"] for c in orch.calls], ["第一件事", "第二件事"])
+        self.assertEqual([t["answer"] for t in summary["turns"]], ["A1", "A2"])
+        self.assertEqual(summary["queue_dropped"], ["第三件事"])
+        self.assertEqual(summary["ignored_while_executing"], [])
+        queued = summary["queued_tasks"]
+        self.assertEqual(len(queued), 1)
+        self.assertEqual(queued[0]["text"], "第二件事")
+        self.assertEqual(queued[0]["order"], 1)
+        self.assertEqual(queued[0]["executed"], True)
+        self.assertEqual(queued[0]["turn"], 2)
+        self.assertEqual(queued[0]["success"], True)
+        self.assertEqual(summary["transcripts"], ["第一件事", "第二件事"])
+        await asyncio.sleep(0.1)
+        self.assertEqual(len(orch.calls), 2)
+        self.assertGreaterEqual(client.closed, 1)
+        self.assertTrue(source.stopped)
+
+    async def test_failed_task_still_runs_queued_next_task(self):
+        client = FakeClient()
+        lines: list[str] = []
+        gate = threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def on_start(task):
+            if task == "第一件会失败的事":
+                loop.call_soon_threadsafe(client.emit, completed("第二件会成功的事", item_id="i2"))
+
+        orch = FakeOrchestrator(
+            results=[{"success": True, "answer": "第二次成功", "steps": 1, "elapsed_s": 0.05, "trace": None, "error": None}],
+            exceptions=[RuntimeError("first failed")],
+            gate=gate,
+            on_start=on_start,
+        )
+        source = ScriptedSource(endless=True, interval=0.01)
+        desk = make_desk(client, source, orch, lines, settle_s=0.05)
+        run_task = asyncio.create_task(desk.run())
+        self.assertTrue(await wait_until(lambda: desk.listening and len(client.sent_audio) >= 1))
+        client.emit(completed("第一件会失败的事", item_id="i1"))
+        self.assertTrue(await wait_until(lambda: desk.executing and orch.started.is_set() and len(desk._queued) == 1))
+        gate.set()
+        self.assertTrue(await wait_until(lambda: len(desk._turns) == 2 and not desk.executing and desk.listening))
+        joined = "\n".join(lines)
+        self.assertIn("[任务失败] RuntimeError: first failed", joined)
+        self.assertIn("[排队执行] 执行下一个任务（第 1 条排队）：第二件会成功的事", joined)
+        self.assertIn("[结果] 第二次成功", joined)
+        self.assertEqual([c["task"] for c in orch.calls], ["第一件会失败的事", "第二件会成功的事"])
+        self.assertFalse(desk._turns[0]["success"])
+        self.assertTrue(desk._turns[1]["success"])
+        # The failed turn is still passed as context to the queued task.
+        self.assertEqual(orch.calls[1]["prior_turns"][0]["task"], "第一件会失败的事")
+        self.assertFalse(orch.calls[1]["prior_turns"][0]["success"])
+        queued = desk.summary()["queued_tasks"]
+        self.assertEqual(len(queued), 1)
+        self.assertEqual(queued[0]["executed"], True)
+        self.assertEqual(queued[0]["success"], True)
+        self.assertEqual(queued[0]["turn"], 2)
+        self.assertNotIn("error", queued[0])
+        desk.stop()
+        summary = await asyncio.wait_for(run_task, timeout=3)
+        self.assertEqual(len(summary["turns"]), 2)
+        self.assertFalse(summary["success"])  # one turn honestly failed
+        self.assertTrue(summary["turns"][1]["success"])
+        self.assertEqual(summary["queue_dropped"], [])
+
+    async def test_stop_with_pending_queue_does_not_execute_queued_tasks(self):
+        client = FakeClient()
+        lines: list[str] = []
+        gate = threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def on_start(task):
+            if task == "正在跑的任务":
+                loop.call_soon_threadsafe(client.emit, completed("排队一", item_id="i2"))
+                loop.call_soon_threadsafe(client.emit, completed("排队二", item_id="i3"))
+
+        orch = FakeOrchestrator(gate=gate, on_start=on_start)
+        source = ScriptedSource(endless=True, interval=0.01)
+        desk = make_desk(client, source, orch, lines, settle_s=0.05)
+        run_task = asyncio.create_task(desk.run())
+        self.assertTrue(await wait_until(lambda: desk.listening and len(client.sent_audio) >= 1))
+        client.emit(completed("正在跑的任务", item_id="i1"))
+        self.assertTrue(await wait_until(lambda: desk.executing and orch.started.is_set() and len(desk._queued) == 2))
+        t0 = time.monotonic()
+        desk.stop()
+        summary = await asyncio.wait_for(run_task, timeout=2.0)
+        self.assertLess(time.monotonic() - t0, 1.5)
+        self.assertEqual(summary["reason"], "stopped")
+        self.assertEqual(len(orch.calls), 1)  # queued tasks never started
+        self.assertEqual(len(summary["turns"]), 1)
+        self.assertTrue(summary["turns"][0]["cancelled"])
+        self.assertEqual(summary["queue_dropped"], ["排队一", "排队二"])
+        queued = summary["queued_tasks"]
+        self.assertEqual([q["text"] for q in queued], ["排队一", "排队二"])
+        self.assertTrue(all(q["dropped"] and not q["executed"] for q in queued))
+        self.assertEqual([q["drop_reason"] for q in queued], ["stopped", "stopped"])
+        joined = "\n".join(lines)
+        self.assertIn("[停止] 已放弃 2 条排队任务（stopped）：排队一；排队二", joined)
+        self.assertEqual(summary["ignored_while_executing"], [])
+        gate.set()
+        self.assertTrue(orch.finished.wait(timeout=3))
+        await asyncio.sleep(0.1)
+        self.assertEqual(len(orch.calls), 1)
 
     async def test_orchestrator_exception_is_reported_and_listening_resumes(self):
         client = FakeClient()
@@ -815,10 +1054,18 @@ class HelperTests(unittest.TestCase):
         self.assertIsNone(a.model)
         self.assertIsNone(a.text)
         self.assertIsNone(a.audio_file)
+        # New defaults: queue follow-ups while executing; never auto-cleanup.
+        self.assertFalse(a.no_queue)
+        self.assertFalse(a.cleanup)
+        self.assertFalse(a.keep_open)
         b = build_parser().parse_args(["--model", "qwen3.8-flash", "--audio-file", "x.wav", "--transcribe-only", "--max-turns", "2"])
         self.assertEqual(b.model, "qwen3.8-flash")
         self.assertTrue(b.transcribe_only)
         self.assertEqual(b.max_turns, 2)
+        c = build_parser().parse_args(["--no-queue", "--cleanup", "--keep-open"])
+        self.assertTrue(c.no_queue)
+        self.assertTrue(c.cleanup)
+        self.assertTrue(c.keep_open)
 
     def test_tty_partial_rewrites_in_place_and_is_cleared_by_next_line(self):
         writes: list[str] = []
@@ -837,6 +1084,73 @@ class HelperTests(unittest.TestCase):
         quiet = Console(write=writes.append, tty=True, show_partials=False)
         quiet.partial("不应该显示")
         self.assertEqual(len(writes), before)
+
+
+class ToolBoxWiringTests(unittest.TestCase):
+    """voice._make_orchestrator -> ToolBox(auto_cleanup=...) wiring (offline mocks)."""
+
+    def _make(self, box_cls, *, cleanup: bool):
+        captured: dict = {}
+
+        class FakeLLM:
+            def __init__(self, **kw):
+                captured["llm"] = kw
+
+        class FakePlanner:
+            def __init__(self, **kw):
+                captured["planner"] = kw
+
+        class FakeOrch:
+            def __init__(self, toolbox, planner, **kw):
+                captured["orch"] = {"toolbox": toolbox, "planner": planner, **kw}
+                self.model = kw.get("model")
+
+        tools_mod = types.ModuleType("luozi_v2.tools")
+        tools_mod.ToolBox = box_cls  # type: ignore[attr-defined]
+        argv = ["--model", "qwen3.8-flash"] + (["--cleanup"] if cleanup else [])
+        args = build_parser().parse_args(argv)
+        with mock.patch.dict(sys.modules, {"luozi_v2.tools": tools_mod}), \
+                mock.patch.object(llm_mod, "load_api_key", return_value="sk-test-not-real"), \
+                mock.patch.object(llm_mod, "LLMClient", FakeLLM), \
+                mock.patch.object(planner_mod, "Planner", FakePlanner), \
+                mock.patch.object(orchestrator_mod, "Orchestrator", FakeOrch):
+            orch, box, model = voice._make_orchestrator(args, trace_dir="trace-dir", console=Console(write=lambda s: None), factory=None)
+        return orch, box, model, captured
+
+    def test_toolbox_gets_auto_cleanup_false_by_default_and_true_with_cleanup(self):
+        seen: list[dict] = []
+
+        class NewBox:
+            def __init__(self, *, trace_dir=None, auto_cleanup=False):
+                seen.append({"trace_dir": trace_dir, "auto_cleanup": auto_cleanup})
+
+        _orch, box, model, captured = self._make(NewBox, cleanup=False)
+        self.assertIsInstance(box, NewBox)
+        self.assertEqual(seen, [{"trace_dir": "trace-dir", "auto_cleanup": False}])
+        self.assertEqual(model, "qwen3.8-flash")
+        self.assertEqual(captured["llm"]["model"], "qwen3.8-flash")
+        self.assertEqual(captured["planner"]["model"], "qwen3.8-flash")
+        self.assertIs(captured["orch"]["toolbox"], box)
+        self.assertEqual(captured["orch"]["model"], "qwen3.8-flash")
+        self.assertEqual(captured["orch"]["max_steps"], 8)
+        self.assertEqual(captured["orch"]["trace_dir"], "trace-dir")
+        self.assertTrue(callable(captured["orch"]["on_step"]))
+
+        _orch2, box2, _model2, _captured2 = self._make(NewBox, cleanup=True)
+        self.assertIsInstance(box2, NewBox)
+        self.assertEqual(seen[-1], {"trace_dir": "trace-dir", "auto_cleanup": True})
+
+    def test_old_toolbox_without_auto_cleanup_still_constructs(self):
+        seen: list[dict] = []
+
+        class OldBox:
+            def __init__(self, *, trace_dir=None):
+                seen.append({"trace_dir": trace_dir})
+
+        _orch, box, _model, _captured = self._make(OldBox, cleanup=True)
+        self.assertIsInstance(box, OldBox)
+        # The signature was inspected first, so no failing first call is made.
+        self.assertEqual(seen, [{"trace_dir": "trace-dir"}])
 
 
 # ---------------------------------------------------------------------------
@@ -909,6 +1223,10 @@ class AudioFileCliTests(_BaseCliTests):
         self.assertEqual(summary["turns"][0]["answer"], "12 + 34 = 46")
         self.assertEqual(summary["turns"][0]["success"], True)
         self.assertEqual(summary["turns"][0]["model"], "qwen3.8-flash")
+        self.assertTrue(summary["queue_enabled"])
+        self.assertEqual(summary["queued_tasks"], [])
+        self.assertEqual(summary["queue_dropped"], [])
+        self.assertEqual(summary["ignored_while_executing"], [])
         self.assertEqual(orch.calls[0]["task"], task)
         self.assertGreaterEqual(client.connected, 1)
         self.assertGreaterEqual(client.closed, 1)
@@ -919,10 +1237,12 @@ class AudioFileCliTests(_BaseCliTests):
             "[正在听] 正在回放 wav[cmd.wav] 到实时语音前厅",
             f"[听到] {task}",
             f"[正在执行] {task}",
+            "[继续监听] 任务执行期间继续听",
             "[结果] 12 + 34 = 46",
             "[完成] 已处理 1 个任务（reason=eof）；本次语音前厅结束。",
         ]:
             self.assertIn(expected, joined, expected)
+        self.assertNotIn("[清理]", joined)  # cleanup is opt-in (--cleanup)
         # The JSON summary is the last stdout line.
         self.assertTrue(self.lines[-1].startswith("{") and self.lines[-1].endswith("}"))
         self.assertEqual(json.loads(self.lines[-1])["turns"][0]["answer"], "12 + 34 = 46")
@@ -969,7 +1289,7 @@ class AudioFileCliTests(_BaseCliTests):
         self.assertIn("[提示] 没有识别到任何语音指令；未执行任务。", joined)
         self.assertGreaterEqual(client.closed, 1)
 
-    def test_audio_file_single_task_ignores_extra_final_and_respects_max_turns(self):
+    def test_audio_file_no_queue_ignores_extra_final_and_respects_max_turns(self):
         wav = write_wav(self.td / "two.wav", seconds=0.6, rate=16_000)
         script = [
             {"after_bytes": 1600, "events": [completed("打开计算器，计算 12 加 34。", item_id="i1")]},
@@ -981,7 +1301,8 @@ class AudioFileCliTests(_BaseCliTests):
             result={"success": True, "answer": "46", "steps": 1, "elapsed_s": 0.1, "trace": None, "error": None},
             gate=gate,
         )
-        argv = self.base_argv(wav) + ["--max-turns", "1"]
+        # --no-queue restores the legacy behaviour: speech during execution is ignored.
+        argv = self.base_argv(wav) + ["--max-turns", "1", "--no-queue"]
         # file-speed 0 sends every chunk before the first final is processed, so the
         # second final is guaranteed to arrive while the (gated) task is executing.
         result: dict[str, object] = {}
@@ -1004,11 +1325,16 @@ class AudioFileCliTests(_BaseCliTests):
         self.assertEqual(orch.calls[0]["task"], "打开计算器，计算 12 加 34。")
         self.assertEqual(summary["reason"], "max_turns")
         self.assertEqual(len(summary["turns"]), 1)
+        self.assertFalse(summary["queue_enabled"])
+        self.assertEqual(summary["queued_tasks"], [])
+        self.assertEqual(summary["queue_dropped"], [])
         self.assertEqual(summary["ignored_while_executing"], ["再打开记事本。"])
         self.assertIn("[忽略] 任务执行中，已暂停监听", joined)
+        self.assertIn("[暂停监听]", joined)
+        self.assertNotIn("[排队]", joined)
         self.assertGreaterEqual(client.closed, 1)
 
-    def test_per_turn_cleanup_by_default_and_keep_open_skips_it(self):
+    def test_cleanup_is_opt_in_and_keep_open_is_compatible(self):
         class Box:
             def __init__(self):
                 self.calls = 0
@@ -1017,33 +1343,246 @@ class AudioFileCliTests(_BaseCliTests):
                 self.calls += 1
                 return {"ok": True, "summary": f"已清理本实例拥有的窗口 1 个（第{self.calls}次）", "data": {"closed": [{"hwnd": 1}]}}
 
-        # default: per-turn cleanup + exit cleanup
-        wav = write_wav(self.td / "cmd.wav", seconds=0.3, rate=16_000)
-        client = ScriptedRealtimeClient([{"after_bytes": 3200, "events": [completed("打开计算器，计算 12 加 34。")]}])
-        box = Box()
-        orch = FakeOrchestrator(model="qwen3.8-flash")
-        orch.box = box
-        rc, summary = self.run_main(self.base_argv(wav), orchestrator_factory=lambda **kw: orch, client=client)
-        joined = "\n".join(self.lines)
-        self.assertEqual(rc, 0, joined)
-        self.assertTrue(summary["success"])
-        self.assertEqual(box.calls, 2, "per-turn cleanup + exit cleanup")
-        self.assertIn("[清理] 已清理本实例拥有的窗口 1 个（第1次）", joined)
+        def run(extra_args: list[str] | None = None, name: str = "cmd.wav"):
+            wav = write_wav(self.td / name, seconds=0.3, rate=16_000)
+            client = ScriptedRealtimeClient([{"after_bytes": 3200, "events": [completed("打开计算器，计算 12 加 34。")]}])
+            box = Box()
+            orch = FakeOrchestrator(model="qwen3.8-flash")
+            orch.box = box
+            rc, summary = self.run_main(self.base_argv(wav) + list(extra_args or []), orchestrator_factory=lambda **kw: orch, client=client)
+            self.assertEqual(rc, 0, "\n".join(self.lines))
+            self.assertTrue(summary["success"])
+            return box, summary, "\n".join(self.lines)
 
-        # --keep-open: only the exit cleanup runs; no per-turn "[清理]" line
+        # NEW DEFAULT: apps stay open -- neither per-task nor exit cleanup runs.
+        box, summary, joined = run()
+        self.assertEqual(box.calls, 0, "default must NOT call ToolBox.cleanup() at all")
+        self.assertNotIn("[清理]", joined)
+        self.assertTrue(summary["queue_enabled"])
+
+        # --keep-open is a backwards-compatible no-op: still no cleanup.
         self.lines.clear()
-        wav2 = write_wav(self.td / "cmd2.wav", seconds=0.3, rate=16_000)
-        client2 = ScriptedRealtimeClient([{"after_bytes": 3200, "events": [completed("打开计算器，计算 12 加 34。")]}])
-        box2 = Box()
-        orch2 = FakeOrchestrator(model="qwen3.8-flash")
-        orch2.box = box2
-        rc2, summary2 = self.run_main(self.base_argv(wav2) + ["--keep-open"], orchestrator_factory=lambda **kw: orch2, client=client2)
-        joined2 = "\n".join(self.lines)
-        self.assertEqual(rc2, 0, joined2)
-        self.assertTrue(summary2["success"])
-        self.assertEqual(box2.calls, 1, "--keep-open must skip per-turn cleanup and only clean at exit")
+        box2, summary2, joined2 = run(["--keep-open"], name="cmd2.wav")
+        self.assertEqual(box2.calls, 0, "--keep-open must not clean anything")
         self.assertNotIn("[清理]", joined2)
 
+        # --cleanup is explicit opt-in: per-task cleanup + exit cleanup.
+        self.lines.clear()
+        box3, summary3, joined3 = run(["--cleanup"], name="cmd3.wav")
+        self.assertEqual(box3.calls, 2, "--cleanup => per-task cleanup + exit cleanup")
+        self.assertIn("[清理] 已清理本实例拥有的窗口 1 个（第1次）", joined3)
+
+        # --cleanup wins over the compatibility flag.
+        self.lines.clear()
+        box4, summary4, joined4 = run(["--cleanup", "--keep-open"], name="cmd4.wav")
+        self.assertEqual(box4.calls, 2, "explicit --cleanup wins over --keep-open")
+
+    def _two_utterance_run(self, *, extra_args: list[str], name: str):
+        """Run a 2-utterance WAV where the 2nd final is heard while task 1 executes."""
+        wav = write_wav(self.td / name, seconds=0.8, rate=16_000)
+        first, second = "打开计算器，计算 12 加 34。", "再打开微信。"
+        script = [
+            {"after_bytes": 1600, "events": [completed(first, item_id="i1")]},
+            {"after_bytes": 4800, "events": [completed(second, item_id="i2")]},
+        ]
+        client = ScriptedRealtimeClient(script)
+        gate = threading.Event()
+        orch = FakeOrchestrator(
+            results=[
+                {"success": True, "answer": "第一轮答案：46", "steps": 2, "elapsed_s": 0.1, "trace": None, "error": None},
+                {"success": True, "answer": "第二轮答案：已打开", "steps": 1, "elapsed_s": 0.2, "trace": None, "error": None},
+            ],
+            gate=gate,
+            model="qwen3.8-flash",
+        )
+        argv = self.base_argv(wav) + extra_args
+        out: dict[str, object] = {}
+
+        def drive():
+            out["value"] = self.run_main(argv, orch=orch, client=client)
+
+        t = threading.Thread(target=drive, daemon=True)
+        t.start()
+        self.assertTrue(orch.started.wait(timeout=4), "orchestrator did not start")
+        # file-speed 0 means the whole WAV (and both finals) was delivered before
+        # task 1 started; give the event loop time to queue the 2nd final.
+        time.sleep(0.2)
+        gate.set()
+        t.join(timeout=8)
+        self.assertFalse(t.is_alive(), "CLI did not exit after both tasks")
+        rc, summary = out["value"]  # type: ignore[misc]
+        return rc, summary, "\n".join(self.lines), orch, client, first, second
+
+    def test_audio_file_two_utterances_queue_second_while_first_executes_then_eof(self):
+        self.lines.clear()
+        rc, summary, joined, orch, client, first, second = self._two_utterance_run(extra_args=[], name="two.wav")
+        self.assertEqual(rc, 0, joined)
+        self.assertIsNotNone(summary, joined)
+        self.assertEqual(summary["reason"], "eof")
+        self.assertEqual(summary["exit_code"], 0)
+        self.assertTrue(summary["success"])
+        self.assertTrue(summary["queue_enabled"])
+        self.assertEqual(summary["transcripts"], [first, second])
+        self.assertEqual([t["transcript"] for t in summary["turns"]], [first, second])
+        self.assertEqual([t["answer"] for t in summary["turns"]], ["第一轮答案：46", "第二轮答案：已打开"])
+        self.assertEqual([c["task"] for c in orch.calls], [first, second])
+        # Task 2 received task 1 as prior context.
+        self.assertEqual([p["task"] for p in orch.calls[1]["prior_turns"]], [first])
+        self.assertEqual(orch.calls[1]["prior_turns"][0]["answer"], "第一轮答案：46")
+        # The 2nd final was queued (not started concurrently / not ignored).
+        self.assertIn(f"[排队] 已记住下一个任务（当前完成后自动执行）：{second}（待执行 1 条）", joined)
+        self.assertIn(f"[排队执行] 执行下一个任务（第 1 条排队）：{second}", joined)
+        self.assertIn("[结果] 第一轮答案：46", joined)
+        self.assertIn("[结果] 第二轮答案：已打开", joined)
+        self.assertIn("[完成] 已处理 2 个任务（reason=eof）；本次语音前厅结束。", joined)
+        self.assertNotIn("[忽略]", joined)
+        self.assertNotIn("[暂停监听]", joined)
+        self.assertIn("[继续监听] 任务执行期间继续听", joined)
+        # WAV replay was never paused: all chunks of the 0.8s WAV + 0.1s tail were sent.
+        self.assertEqual(summary["audio_chunks_sent"], 18)
+        self.assertAlmostEqual(summary["audio_seconds_sent"], 0.9, delta=0.11)
+        self.assertGreaterEqual(client.closed, 1)
+        queued = summary["queued_tasks"]
+        self.assertEqual(len(queued), 1)
+        self.assertEqual(queued[0]["text"], second)
+        self.assertEqual(queued[0]["order"], 1)
+        self.assertEqual(queued[0]["executed"], True)
+        self.assertEqual(queued[0]["turn"], 2)
+        self.assertEqual(queued[0]["success"], True)
+        self.assertEqual(queued[0]["dropped"], False)
+        self.assertIsInstance(queued[0]["queued_at"], float)
+        self.assertEqual(summary["queue_dropped"], [])
+        self.assertEqual(summary["ignored_while_executing"], [])
+        self.assertGreaterEqual(orch.started.wait(timeout=1), True)
+        self.assertTrue(orch.finished.is_set())
+
+    def test_audio_file_two_utterances_with_max_turns_2(self):
+        """Mimics the planned real run: two_readonly.wav --max-turns 2."""
+        self.lines.clear()
+        rc, summary, joined, orch, client, first, second = self._two_utterance_run(extra_args=["--max-turns", "2"], name="two_cap.wav")
+        self.assertEqual(rc, 0, joined)
+        self.assertEqual(summary["reason"], "max_turns")
+        self.assertEqual(summary["exit_code"], 0)
+        self.assertTrue(summary["success"])
+        self.assertEqual(summary["transcripts"], [first, second])
+        self.assertEqual([t["answer"] for t in summary["turns"]], ["第一轮答案：46", "第二轮答案：已打开"])
+        self.assertEqual([c["task"] for c in orch.calls], [first, second])
+        self.assertEqual(len(summary["queued_tasks"]), 1)
+        self.assertEqual(summary["queued_tasks"][0]["turn"], 2)
+        self.assertEqual(summary["queued_tasks"][0]["executed"], True)
+        self.assertEqual(summary["queue_dropped"], [])
+        self.assertIn("[完成] 已处理 2 个任务（reason=max_turns）；本次语音前厅结束。", joined)
+        self.assertNotIn("[忽略]", joined)
+        self.assertNotIn("[清理]", joined)  # no cleanup by default
+        self.assertGreaterEqual(client.closed, 1)
+
+    def test_audio_file_keeps_replaying_wav_while_task_executes(self):
+        """Real-time paced WAV replay must NOT pause while a task is running."""
+        wav = write_wav(self.td / "paced.wav", seconds=0.8, rate=16_000)
+        first, second = "第一句话。", "第二句话。"
+        script = [
+            {"after_bytes": 1600, "events": [completed(first, item_id="i1")]},
+            {"after_bytes": 4800, "events": [completed(second, item_id="i2")]},
+        ]
+        client = ScriptedRealtimeClient(script)
+        gate = threading.Event()
+        orch = FakeOrchestrator(
+            results=[
+                {"success": True, "answer": "A1", "steps": 1, "elapsed_s": 0.05, "trace": None, "error": None},
+                {"success": True, "answer": "A2", "steps": 1, "elapsed_s": 0.05, "trace": None, "error": None},
+            ],
+            gate=gate,
+            model="qwen3.8-flash",
+        )
+        # base argv uses --file-speed 0; the later value wins => real-time paced replay.
+        argv = self.base_argv(wav) + ["--file-speed", "1.0"]
+        out: dict[str, object] = {}
+
+        def drive():
+            out["value"] = self.run_main(argv, orch=orch, client=client)
+
+        t = threading.Thread(target=drive, daemon=True)
+        t.start()
+        self.assertTrue(orch.started.wait(timeout=4), "orchestrator did not start")
+        at_start = len(client.sent_audio)
+        self.assertLess(at_start, 18, "pump should still be replaying when task 1 starts")
+        time.sleep(0.3)  # task 1 is blocked on the gate; WAV replay must continue
+        during = len(client.sent_audio)
+        self.assertGreater(during, at_start, "WAV replay must continue while task 1 executes")
+        self.assertTrue(orch.calls and len(orch.calls) == 1)
+        gate.set()
+        t.join(timeout=8)
+        self.assertFalse(t.is_alive(), "CLI did not exit")
+        rc, summary = out["value"]  # type: ignore[misc]
+        joined = "\n".join(self.lines)
+        self.assertEqual(rc, 0, joined)
+        # the whole WAV (0.8 s + 0.1 s tail = 18 x 50 ms chunks) was sent, none held back
+        self.assertEqual(summary["audio_chunks_sent"], 18)
+        self.assertEqual([c["task"] for c in orch.calls], [first, second])
+        self.assertEqual([t["answer"] for t in summary["turns"]], ["A1", "A2"])
+        self.assertEqual(len(summary["queued_tasks"]), 1)
+        self.assertEqual(summary["queued_tasks"][0]["text"], second)
+        self.assertEqual(summary["queued_tasks"][0]["executed"], True)
+        self.assertEqual(summary["queue_dropped"], [])
+        self.assertIn(f"[排队] 已记住下一个任务（当前完成后自动执行）：{second}（待执行 1 条）", joined)
+        self.assertIn(f"[排队执行] 执行下一个任务（第 1 条排队）：{second}", joined)
+        self.assertEqual(summary["reason"], "eof")
+
+    def test_audio_file_third_final_over_cap_is_dropped_not_queued(self):
+        wav = write_wav(self.td / "three.wav", seconds=1.0, rate=16_000)
+        script = [
+            {"after_bytes": 1600, "events": [completed("第一件事", item_id="i1")]},
+            {"after_bytes": 3200, "events": [completed("第二件事", item_id="i2"), completed("第三件事", item_id="i3")]},
+        ]
+        client = ScriptedRealtimeClient(script)
+        gate = threading.Event()
+        orch = FakeOrchestrator(
+            results=[
+                {"success": True, "answer": "A1", "steps": 1, "elapsed_s": 0.05, "trace": None, "error": None},
+                {"success": True, "answer": "A2", "steps": 1, "elapsed_s": 0.05, "trace": None, "error": None},
+            ],
+            gate=gate,
+            model="qwen3.8-flash",
+        )
+        out: dict[str, object] = {}
+
+        def drive():
+            out["value"] = self.run_main(self.base_argv(wav) + ["--max-turns", "2"], orch=orch, client=client)
+
+        t = threading.Thread(target=drive, daemon=True)
+        t.start()
+        self.assertTrue(orch.started.wait(timeout=4))
+        time.sleep(0.2)
+        gate.set()
+        t.join(timeout=8)
+        self.assertFalse(t.is_alive())
+        rc, summary = out["value"]  # type: ignore[misc]
+        joined = "\n".join(self.lines)
+        self.assertEqual(rc, 0, joined)
+        self.assertEqual([c["task"] for c in orch.calls], ["第一件事", "第二件事"])
+        self.assertEqual([t["answer"] for t in summary["turns"]], ["A1", "A2"])
+        self.assertEqual(summary["reason"], "max_turns")
+        self.assertEqual(summary["queue_dropped"], ["第三件事"])
+        self.assertEqual(summary["ignored_while_executing"], [])
+        self.assertIn("[忽略] 已达到 --max-turns=2，不再记住新任务：第三件事", joined)
+        self.assertEqual(len(summary["queued_tasks"]), 1)
+        self.assertEqual(summary["queued_tasks"][0]["text"], "第二件事")
+        self.assertEqual(summary["queued_tasks"][0]["executed"], True)
+
+    def test_audio_file_two_utterances_no_queue_ignores_second_during_task(self):
+        self.lines.clear()
+        rc, summary, joined, orch, client, first, second = self._two_utterance_run(extra_args=["--no-queue", "--max-turns", "1"], name="two_noq.wav")
+        self.assertEqual(rc, 0, joined)
+        self.assertEqual(summary["reason"], "max_turns")
+        self.assertFalse(summary["queue_enabled"])
+        self.assertEqual(summary["queued_tasks"], [])
+        self.assertEqual(summary["queue_dropped"], [])
+        self.assertEqual([c["task"] for c in orch.calls], [first])
+        self.assertEqual(len(summary["turns"]), 1)
+        self.assertEqual(summary["ignored_while_executing"], [second])
+        self.assertIn("[暂停监听]", joined)
+        self.assertIn("[忽略] 任务执行中，已暂停监听", joined)
+        self.assertNotIn("[排队]", joined)
     def test_invalid_or_missing_wav_returns_1(self):
         rc, _ = self.run_main(["--audio-file", str(self.td / "nope.wav")])
         self.assertEqual(rc, 1)
@@ -1110,8 +1649,8 @@ class TextModeCliTests(_BaseCliTests):
         self.assertEqual(rc, 2)
         self.assertIn("--text 不能为空", "\n".join(self.lines))
 
-    def test_text_mode_real_orchestrator_factory_with_toolbox_cleanup(self):
-        cleaned = []
+    def test_text_mode_cleanup_only_with_cleanup_flag(self):
+        cleaned: list[bool] = []
 
         class Box:
             def cleanup(self):
@@ -1129,15 +1668,27 @@ class TextModeCliTests(_BaseCliTests):
                 self.calls.append(task)
                 return {"success": True, "answer": "46", "steps": 2, "elapsed_s": 1.25, "trace": None, "error": None, "model": "fake-flash"}
 
+        # Default: no cleanup call, even at exit (apps stay open).
         orch = Orch()
         rc, summary = self.run_main(["--text", "打开计算器，计算 12 加 34", "--json"], orchestrator_factory=lambda **kw: (orch, orch.box))
         joined = "\n".join(self.lines)
         self.assertEqual(rc, 0, joined)
-        self.assertEqual(cleaned, [True])
-        self.assertIn("[清理] 已清理本实例拥有的窗口 1 个", joined)
+        self.assertEqual(cleaned, [])
+        self.assertNotIn("[清理]", joined)
+        self.assertFalse(summary["queue_enabled"])
+        self.assertEqual(summary["queued_tasks"], [])
         self.assertEqual(summary["turns"][0]["steps"], 2)
         self.assertEqual(summary["turns"][0]["elapsed_s"], 1.25)
-        self.assertEqual(summary["model"], "fake-flash")
+
+        # Explicit --cleanup: the exit cleanup runs exactly once.
+        self.lines.clear()
+        orch2 = Orch()
+        rc2, summary2 = self.run_main(["--text", "打开计算器，计算 12 加 34", "--json", "--cleanup"], orchestrator_factory=lambda **kw: (orch2, orch2.box))
+        joined2 = "\n".join(self.lines)
+        self.assertEqual(rc2, 0, joined2)
+        self.assertEqual(cleaned, [True])
+        self.assertIn("[清理] 已清理本实例拥有的窗口 1 个", joined2)
+        self.assertEqual(summary2["model"], "fake-flash")
 
 
 if __name__ == "__main__":

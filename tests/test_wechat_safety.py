@@ -65,6 +65,46 @@ class WechatSafetyTests(unittest.TestCase):
             with patch.dict(os.environ, env, clear=False):
                 self.assertIsNone(tools._resolve_wechat_launch())
 
+    def test_wechat_ui_state_classifier(self):
+        self.assertEqual(tools._wechat_ui_state("微信 | 进入微信 | 切换账号 | 仅传输文件"), "landing")
+        self.assertEqual(tools._wechat_ui_state("微信 | 正在进入 | 关闭"), "entering")
+        self.assertEqual(tools._wechat_ui_state("微信 | 聊天 | 通讯录 | 收藏"), "main")
+        self.assertEqual(tools._wechat_ui_state("微信\nWeixin\nMMUIRenderSubWindowHW"), "main_skeleton")
+        self.assertEqual(tools._wechat_ui_state("微信 | 聊天 | 进入微信"), "landing")
+        self.assertEqual(tools._wechat_ui_state(""), "unknown")
+
+    def test_keep_open_is_default_and_atexit_skips_non_auto_boxes(self):
+        from luozi_v2.tools import ToolBox
+
+        tb = ToolBox()
+        self.assertFalse(tb.auto_cleanup, "default must keep apps open after task/exit")
+        tb2 = ToolBox(auto_cleanup=True)
+        self.assertTrue(tb2.auto_cleanup)
+
+        class FakeBox:
+            def __init__(self, auto):
+                self.auto_cleanup = auto
+                self.owned_hwnds = {123}
+                self.called = 0
+
+            def _has_browser_activity(self):
+                return False
+
+            def cleanup(self):
+                self.called += 1
+                return {"ok": True}
+
+        fake = FakeBox(False)
+        tools._LIVE_TOOLBOXES.add(fake)
+        try:
+            tools._cleanup_at_exit()
+            self.assertEqual(fake.called, 0, "default no-cleanup ToolBox must not be closed at exit")
+            fake.auto_cleanup = True
+            tools._cleanup_at_exit()
+            self.assertEqual(fake.called, 1, "explicit auto_cleanup=True still closes at exit")
+        finally:
+            tools._LIVE_TOOLBOXES.discard(fake)
+
 
 if __name__ == "__main__":
     unittest.main()

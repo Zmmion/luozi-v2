@@ -27,6 +27,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--trace-dir", default="", help="trace JSON 输出目录（默认 eval/out/traces）")
     p.add_argument("--json", action="store_true", help="兼容用；最后一行始终输出 JSON")
     p.add_argument("--quiet", action="store_true", help="不打印进度到 stderr")
+    p.add_argument("--cleanup", action="store_true", help="任务结束后自动关闭本任务打开的应用/浏览器（默认保留，不自动关闭）")
     p.add_argument("--version", action="store_true", help="显示版本")
     return p
 
@@ -61,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
 
     trace_dir = args.trace_dir or str(Path(__file__).resolve().parent.parent / "eval" / "out" / "traces")
     started = __import__("time").monotonic()
+    toolbox = None
     try:
         from .llm import LLMClient, load_api_key, model_name
         from .planner import Planner
@@ -87,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"[v2] turn {entry.get('turn')}: {kind} {entry.get('error') or entry.get('tool') or ''}", file=sys.stderr, flush=True)
 
-        toolbox = ToolBox(trace_dir=trace_dir)
+        toolbox = ToolBox(trace_dir=trace_dir, auto_cleanup=bool(args.cleanup))
         orch = Orchestrator(toolbox, planner, model=model, max_steps=args.max_steps, trace_dir=trace_dir, on_step=on_step)
         if turns:
             result = orch.run_conversation(turns)
@@ -106,6 +108,18 @@ def main(argv: list[str] | None = None) -> int:
             "trace": None,
             "error": f"{type(exc).__name__}: {exc}",
         }
+    finally:
+        # Default: KEEP apps open (WeChat/calculator/Explorer/browser) after
+        # the task and after this process exits.  Only --cleanup opts into
+        # closing windows this process opened; pre-existing user windows are
+        # never touched (cleanup closes only owned hwnds).
+        if bool(getattr(args, "cleanup", False)) and toolbox is not None:
+            try:
+                cr = toolbox.cleanup()
+                if isinstance(cr, dict) and not cr.get("ok", True):
+                    print(f"[v2] cleanup 未完全成功: {cr.get('summary') or cr.get('error')}", file=sys.stderr)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[v2] cleanup 异常: {type(exc).__name__}: {exc}", file=sys.stderr)
     out = {
         "success": bool(result.get("success")),
         "answer": str(result.get("answer") or ""),

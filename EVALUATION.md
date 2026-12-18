@@ -33,6 +33,15 @@
 
 **第三批边界**：微信只做“打开/关闭/检查是否有窗口”，没有读取聊天内容、没有发消息、没有微信内任务；公网仅 example.com 与 python.org 两个稳定页面；视觉兜底只支持本次 Edge 的 Canvas 页面（不支持任意桌面自绘应用），且是像素点击、有误点风险；未做 TTS、唤醒词、语音打断执行中任务、回声消除。
 
+### 0.6 后续 UX 改动（2026-12-18 21:00 后；未重跑 32 全量）
+
+用户要求：任务完成/退出**不要自动关闭应用**；微信“进入微信”要能点；语音执行中说话要**排队**。对应改动：
+
+- 默认保留应用：`ToolBox(auto_cleanup=False)`、CLI/语音默认不 cleanup；`--cleanup` 才关闭本任务 owned 窗口（真实验证：计算器在 `--cleanup` 后关闭；默认保留；微信预先存在不被 `--cleanup` 关闭）。`tests/test_wechat_safety.py` 新增默认保留/atexit 跳过测试。
+- `wechat_enter`：UIA `Invoke` 对微信 `ButtonControl 进入微信` 实测**无效**（返回成功但页面不变）；改为 UIA 定位+**真实鼠标点击**+轮询；微信主界面 UIA 仅暴露 `微信/Weixin/MMUIRenderSubWindowHW` 骨架，已按主界面识别。真实 landing→main 5.16s；CLI E2E `open_app`+`wechat_enter` 15.09s；退出后微信保持主界面打开。
+- 语音队列：执行中继续监听；第二句 final 入队；当前任务完成后自动 FIFO 执行；`--no-queue` 恢复旧忽略；`--cleanup` 可选清理。真实两句 WAV 队列验证：46 → 排队 → 56，`turns=2, queued_tasks=1 executed=true`，18.03s；退出后计算器保持打开。
+- 回归：离线全量 **389 tests OK（21 skipped）**；默认保留窗口下 evaluator 子集 `calc_12_34,file_read_csv,browser_search,visual_canvas` 4/4 PASS（微信作为基线窗口保留）；`full32b/visual-rerun` 的 32 任务结果为默认保留改动之前，未整批重跑；评测器本身不依赖 CLI 退出清理（自己负责清理非基线窗口）。
+
 ## 0. 扩展评测（27 任务，2026-12-18 16:00 左右，最终结果）
 
 ### 0.1 总览

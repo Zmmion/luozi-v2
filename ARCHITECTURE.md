@@ -110,6 +110,12 @@ luozi-v2/
 - **新安全/质量发现**：微信误开“卸载微信”卸载器（已修+guard+回归）；`file_read_csv` “第二行”歧义（改 A001）；评测并发 WindowsTerminal 污染（v2-voice Ctrl+C 测试；隔离重跑通过）。
 - **仍未做**：微信消息读写/发送、TTS/唤醒词/语音打断执行中任务/回声消除、通用桌面视觉兜底、办公/自绘应用、完整应用 UI/安装器；真人麦克风未测；见 EVALUATION 与 VOICE 边界。
 
+## 3.3 后续 UX 行为（2026-12-18 晚）
+
+- **应用保留为默认**：`ToolBox(auto_cleanup=False)`（默认）；CLI/语音默认不调用 `cleanup()`、退出不关窗口；`--cleanup` opt-in 关闭本任务 owned 应用（微信/计算器/资源管理器/浏览器）；旧 `--keep-open` 兼容 no-op。评测器不受影响：evaluator 自己关闭非基线窗口。
+- **微信进入主界面**：`wechat_enter`（UIA 找 `ButtonControl 进入微信` → 焦点校验 → 真实鼠标 `SetCursorPos+mouse_event` 点击中心 → 轮询 UIA 状态）。原因：微信按钮 `Invoke` 无效；主界面 UIA 只出 `微信/Weixin/MMUIRenderSubWindowHW` 骨架（视为 `main_skeleton`，已进入）。不读消息、不发送。
+- **语音排队**：执行中继续送音频/监听；final 在 executing 时入 FIFO；当前任务完成（成功或异常）后自动执行下一条，带 prior_turns；`--max-turns` 截断、stop 放弃未执行队列、`--no-queue` 旧忽略；summary 增 `queue_enabled/queued_tasks/queue_dropped`。
+
 ## 4. 模型选择分析
 
 ### 4.1 本网关实测可用的候选

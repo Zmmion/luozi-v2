@@ -73,6 +73,20 @@ class WechatSafetyTests(unittest.TestCase):
         self.assertEqual(tools._wechat_ui_state("微信 | 聊天 | 进入微信"), "landing")
         self.assertEqual(tools._wechat_ui_state(""), "unknown")
 
+    def test_chat_name_normalisation_and_matching(self):
+        from luozi_v2.window_vision import chat_names_match, normalize_chat_name
+
+        self.assertEqual(normalize_chat_name("打开丹的聊天框"), "丹")
+        self.assertEqual(normalize_chat_name("打开电赛小组的聊天框"), "电赛小组")
+        self.assertEqual(normalize_chat_name("丹的聊天框"), "丹")
+        self.assertEqual(normalize_chat_name("「电赛小组」"), "电赛小组")
+        self.assertEqual(normalize_chat_name("电赛小组 (4)"), "电赛小组")
+        self.assertTrue(chat_names_match("丹", "丹 (1)"))
+        self.assertTrue(chat_names_match("电赛小组", "电赛小组 (4)"))
+        self.assertTrue(chat_names_match("电赛小组", "电赛小组"))
+        self.assertFalse(chat_names_match("丹", "电赛小组"))
+        self.assertFalse(chat_names_match("", "丹"))
+
     def test_keep_open_is_default_and_atexit_skips_non_auto_boxes(self):
         from luozi_v2.tools import ToolBox
 

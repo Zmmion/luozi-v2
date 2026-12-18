@@ -102,7 +102,7 @@ luozi-v2/
 
 ## 3.2 扩展（2026-12-18 第三批，32 任务 + 语音前厅）
 
-- **微信确定性窗口技能**：`open_app/close_app` 支持 `微信`（优先开始菜单精确 `微信.lnk`，排除 `卸载微信.lnk`/uninstall/修复）；`_app_matches` 永不把卸载器当微信；`open_app` 误启动卸载/修复窗口时立即关闭并返回 `safety_abort`；只做开关/状态，不读消息、不发送、不做微信内操作。`tests/test_wechat_safety.py` 回归测试。
+- **微信确定性窗口技能**：`open_app/close_app` 支持 `微信`（优先开始菜单精确 `微信.lnk`，排除 `卸载微信.lnk`/uninstall/修复）；`_app_matches` 永不把卸载器当微信；`open_app` 误启动卸载/修复窗口时立即关闭并返回 `safety_abort`；第三批时只做开关/状态（**后续 3.4 已取消策略限制并加入进入主界面/打开聊天/视觉点击**）。`tests/test_wechat_safety.py` 回归测试。
 - **公网网站**：`browser_open {"url":"https://..."}` 可访问真实公网（已测 example.com、python.org）；`browser_read` 返回页面文本/控件；`browser_close` 关闭。评测要求联网并在报告中标 `network_required`。
 - **视觉兜底 `visual_click`**：`visual_tools.py`；默认 `gui-plus-2026-02-26`，失败回退 `qwen3-vl-plus`；仅本 ToolBox 自己的 Edge 会话 live 且能聚焦前台才执行；截屏→VLM 归一化坐标→物理像素→真实鼠标左键；前后 DOM 文本/URL 与截屏差异验证；返回 `page_before/page_after/dom_changed/verified` 等。**只用于无 DOM/UIA 的自绘控件**（如 Canvas 按钮），不是主控、不是通用桌面视觉点击；有误点风险，业务状态以 `browser_read`/`page_after` 为准。
 - **实时语音前厅**：`voice.py`/`voice_realtime.py`；Qwen Realtime `tools=[]` 只做听写/确认；单任务状态机（执行中暂停采集、忽略后续 final、不排队、不双工位）；Orchestrator 守护线程；`--audio-file`/`--text`/`--transcribe-only`；每任务/退出清理；Ctrl+C 优雅退出；无 TTS。详见 [VOICE.md](VOICE.md)。
@@ -115,6 +115,13 @@ luozi-v2/
 - **应用保留为默认**：`ToolBox(auto_cleanup=False)`（默认）；CLI/语音默认不调用 `cleanup()`、退出不关窗口；`--cleanup` opt-in 关闭本任务 owned 应用（微信/计算器/资源管理器/浏览器）；旧 `--keep-open` 兼容 no-op。评测器不受影响：evaluator 自己关闭非基线窗口。
 - **微信进入主界面**：`wechat_enter`（UIA 找 `ButtonControl 进入微信` → 焦点校验 → 真实鼠标 `SetCursorPos+mouse_event` 点击中心 → 轮询 UIA 状态）。原因：微信按钮 `Invoke` 无效；主界面 UIA 只出 `微信/Weixin/MMUIRenderSubWindowHW` 骨架（视为 `main_skeleton`，已进入）。不读消息、不发送。
 - **语音排队**：执行中继续送音频/监听；final 在 executing 时入 FIFO；当前任务完成（成功或异常）后自动执行下一条，带 prior_turns；`--max-turns` 截断、stop 放弃未执行队列、`--no-queue` 旧忽略；summary 增 `queue_enabled/queued_tasks/queue_dropped`。
+
+## 3.4 微信能力扩展（2026-12-18 21:30，用户要求取消策略限制）
+
+- **取消微信策略限制**：planner 移除“不点聊天/联系人/输入框、不读不发”的限制；允许按用户指令点击/输入/发送；只保留“工具能力边界/名称不存在时诚实失败”。
+- **`wechat_open_chat`**：`window_vision.py`（截屏+视觉模型；不落盘）；Ctrl+F→Ctrl+A→输入名称→Enter→`qwen3-vl-plus` 读聊天标题；`actual_chat/matched`；欢迎页自动 `wechat_enter`；搜索遮罩/多窗口用 Escape + 选最大/前台微信窗口恢复；名称不匹配返回 verified=false。
+- **`desktop_click`**：任意窗口视觉定位（`gui-plus-2026-02-26` 默认，回退 `qwen3-vl-plus`）+真实鼠标点击；不再限于浏览器 Canvas；`window` 可指定微信等标题；`verified` 仅表示点击已派发，需观察验证。
+- **实测**：`wechat_open_chat` 丹 5.6s / 电赛小组 5.7s / 联赛小组 6.8s；天才小组不存在（实际搜一搜“联赛小组”）→ verified=false；CLI E2E 电赛小组 9.33s、丹 9.92s；desktop_click 2.4s；390 tests OK。未测消息发送/复杂微信操作；截图不写盘，VLM 只返回聊天标题等结果。
 
 ## 4. 模型选择分析
 

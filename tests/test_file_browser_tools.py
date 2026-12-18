@@ -63,6 +63,8 @@ EXPECTED_TOOLS = {
     "browser_close",
     "visual_click",
     "wechat_enter",
+    "wechat_open_chat",
+    "desktop_click",
     "read_window",
     "press_keys",
     "type_text",
@@ -541,7 +543,7 @@ class SandboxFileToolsTests(unittest.TestCase):
 class BrowserOfflineTests(unittest.TestCase):
     def test_tool_names_registered(self):
         self.assertEqual(set(T.TOOL_NAMES), EXPECTED_TOOLS)
-        self.assertEqual(len(T.TOOL_NAMES), 26)
+        self.assertEqual(len(T.TOOL_NAMES), 28)
         self.assertEqual(set(T._TOOL_HANDLERS), set(T.TOOL_NAMES))
         for name in BT.TOOL_NAMES:
             self.assertIn(name, T.TOOL_NAMES)

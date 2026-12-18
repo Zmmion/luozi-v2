@@ -51,6 +51,12 @@ from typing import Any, Iterable, Sequence
 from . import _winhelp as W
 from .browser_tools import BrowserTools
 from .visual_tools import VisualTools, click_physical
+from .window_vision import (
+    chat_names_match,
+    locate_target_on_screen,
+    normalize_chat_name,
+    read_wechat_chat,
+)
 
 DEFAULT_MAX_CHARS = 3000
 MAX_MAX_CHARS = 20000
@@ -86,6 +92,8 @@ TOOL_NAMES: tuple[str, ...] = (
     "browser_close",
     "visual_click",
     "wechat_enter",
+    "wechat_open_chat",
+    "desktop_click",
     "read_window",
     "press_keys",
     "type_text",
@@ -115,6 +123,8 @@ _TOOL_HANDLERS: dict[str, str] = {
     "browser_close": "_tool_browser_close",
     "visual_click": "_tool_visual_click",
     "wechat_enter": "_tool_wechat_enter",
+    "wechat_open_chat": "_tool_wechat_open_chat",
+    "desktop_click": "_tool_desktop_click",
     "read_window": "_tool_read_window",
     "press_keys": "_tool_press_keys",
     "type_text": "_tool_type_text",
@@ -2716,6 +2726,265 @@ class ToolBox:
             "可能未点中、仍在登录或需要人工处理；请观察窗口后再决定是否重试。"
         )
         return _result(True, False, message, data)
+
+    def _tool_wechat_open_chat(self, args: dict) -> dict:
+        """Open/switch a WeChat chat by name using Ctrl+F search + real Enter,
+        then verify the opened chat title with a fresh screenshot + vision model.
+
+        WeChat's main UI UIA is only a skeleton; this uses keyboard search
+        (verified working: Ctrl+F -> 丹 -> Enter opened 丹; 电赛小组 -> Enter
+        opened 电赛小组(4)) and vision verification.  No policy restrictions.
+        """
+
+        raw_name = _get_optional_text(args, "name")
+        if raw_name is None:
+            raise ToolArgError("缺少必填参数 name（要打开/切换的聊天或联系人名称）")
+        name = normalize_chat_name(raw_name)
+        if not name:
+            raise ToolArgError("name 不能为空")
+        try:
+            wait_s = max(3.0, min(60.0, float(args.get("wait_s", 10))))
+        except (TypeError, ValueError):
+            raise ToolArgError("wait_s 必须是数字（秒）")
+        started = time.monotonic()
+        data: dict[str, Any] = {
+            "requested": name,
+            "raw_name": raw_name,
+            "actual_chat": None,
+            "matched": False,
+            "search_query": name,
+            "state_before": "unknown",
+            "vlm_model": None,
+            "note": "通过 Ctrl+F 搜索并回车打开聊天；用截图+视觉模型确认当前聊天标题，不读取/不保存聊天消息。",
+        }
+        def _pick_wechat() -> dict[str, Any] | None:
+            """Pick the main WeChat window among possible overlays (largest/foreground)."""
+            ws = self._app_windows("wechat")
+            if not ws:
+                return None
+
+            def _area(w: dict[str, Any]) -> float:
+                b = w.get("bounds") if isinstance(w.get("bounds"), dict) else {}
+                try:
+                    return float(b.get("width") or 0) * float(b.get("height") or 0)
+                except (TypeError, ValueError):
+                    return 0.0
+
+            fg = W.foreground_hwnd()
+            return max(ws, key=lambda w: (int(w.get("hwnd") or 0) == fg, _area(w)))
+
+        win0 = _pick_wechat()
+        if win0 is None:
+            message = "未找到微信窗口；请先调用 open_app 打开微信（必要时 wechat_enter 进入主界面）。"
+            return _result(False, False, message, data, message)
+        hwnd = int(win0["hwnd"])
+        try:
+            if W.foreground_hwnd() != hwnd:
+                W.focus_window(hwnd, 2.0)
+                time.sleep(0.3)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            text = W.uia_read_text(hwnd, max_chars=2000, timeout=6.0)
+            st = _wechat_ui_state(text)
+        except Exception as exc:  # noqa: BLE001
+            message = f"读取微信窗口状态失败：{exc}"
+            return _result(False, False, message, data, str(exc))
+        data["state_before"] = st
+        if st == "landing":
+            entered = self._tool_wechat_enter({"wait_s": 25})
+            if not entered.get("ok") or not entered.get("verified"):
+                message = "微信还在欢迎页，尝试进入主界面失败：" + str(entered.get("summary") or entered.get("error"))
+                data["enter"] = entered.get("data")
+                return _result(False, False, message, data)
+            time.sleep(0.5)
+        elif st == "entering":
+            deadline = time.monotonic() + wait_s
+            while time.monotonic() < deadline:
+                time.sleep(0.5)
+                w2 = self._app_windows("wechat")
+                if w2:
+                    hwnd = int(w2[0]["hwnd"])
+                    try:
+                        st = _wechat_ui_state(W.uia_read_text(hwnd, max_chars=1600, timeout=5.0))
+                    except Exception:  # noqa: BLE001
+                        st = "unknown"
+                    if st in ("main", "main_skeleton"):
+                        break
+            if st not in ("main", "main_skeleton"):
+                message = "微信仍在进入主界面，尚未能打开聊天；请稍后重试。"
+                return _result(False, False, message, data)
+        elif st not in ("main", "main_skeleton"):
+            # State can read "unknown" while a search overlay / transient popup is
+            # open, or when a second WeChat window (e.g. 搜一搜) is on top.
+            # Escape overlays, re-pick the main window, and proceed if it is a
+            # WeChat window with a main-ish size; do NOT block on transient UIA.
+            for _ in range(2):
+                try:
+                    self._tool_press_keys({"keys": "escape"})
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(0.3)
+            time.sleep(0.5)
+            w2 = _pick_wechat()
+            if w2 is not None:
+                hwnd = int(w2["hwnd"])
+                try:
+                    W.focus_window(hwnd, 2.0)
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(0.25)
+                try:
+                    st = _wechat_ui_state(W.uia_read_text(hwnd, max_chars=1600, timeout=5.0))
+                except Exception:  # noqa: BLE001
+                    st = "unknown"
+            if st == "landing":
+                entered = self._tool_wechat_enter({"wait_s": 25})
+                if not entered.get("ok") or not entered.get("verified"):
+                    message = "微信在欢迎页，尝试进入主界面失败：" + str(entered.get("summary") or entered.get("error"))
+                    return _result(False, False, message, data)
+                time.sleep(0.5)
+            # If still unknown/main_skeleton: proceed with keyboard search on the
+            # largest WeChat window; the VLM verification after Enter will tell
+            # us the actual chat and verified=False if it did not work.
+
+        win1 = _pick_wechat()
+        if win1 is None:
+            message = "微信窗口在打开聊天前消失。"
+            return _result(False, False, message, data)
+        hwnd = int(win1["hwnd"])
+        try:
+            if W.foreground_hwnd() != hwnd:
+                W.focus_window(hwnd, 2.5)
+                time.sleep(0.35)
+        except Exception:  # noqa: BLE001
+            pass
+        if W.foreground_hwnd() != hwnd:
+            message = "无法把微信切到前台，已取消搜索/输入（避免把文字打进其它窗口）。"
+            return _result(False, False, message, data)
+
+        # Ctrl+F -> select all -> type name -> Enter (all verified manually).
+        for keys, pause in (("ctrl+f", 0.4), ("ctrl+a", 0.15)):
+            r = self._tool_press_keys({"keys": keys})
+            if not r.get("ok"):
+                message = f"向微信发送 {keys} 失败：{r.get('summary') or r.get('error')}"
+                return _result(False, False, message, data)
+            time.sleep(pause)
+        r = self._tool_type_text({"text": name})
+        if not r.get("ok"):
+            message = f"在微信搜索框输入「{name}」失败：{r.get('summary') or r.get('error')}"
+            return _result(False, False, message, data)
+        time.sleep(1.25)
+        r = self._tool_press_keys({"keys": "enter"})
+        if not r.get("ok"):
+            message = f"向微信发送 Enter 失败：{r.get('summary') or r.get('error')}"
+            return _result(False, False, message, data)
+        time.sleep(1.3)
+
+        data["state_after"] = _wechat_ui_state(
+            W.uia_read_text(hwnd, max_chars=1200, timeout=3.0)
+        ) if W.is_window(hwnd) else "closed"
+        try:
+            vr = read_wechat_chat()
+            actual = vr.get("chat")
+            data["actual_chat"] = actual
+            data["vlm_model"] = vr.get("model")
+            data["vlm_raw_reply"] = vr.get("raw_reply")
+            matched = chat_names_match(name, actual)
+            data["matched"] = bool(matched)
+            data["elapsed_s"] = round(time.monotonic() - started, 2)
+            if matched:
+                return _result(
+                    True,
+                    True,
+                    f"已打开微信聊天「{actual}」（Ctrl+F 搜索「{name}」并回车；截图视觉确认当前聊天标题一致）。",
+                    data,
+                )
+            message = (
+                f"已在微信搜索「{name}」并回车，但截图视觉确认当前打开的聊天是「{actual or '未识别'}」，"
+                "与目标名称不一致；可能名称不完全匹配或搜索结果不是目标，请换更完整的名称重试。"
+            )
+            return _result(True, False, message, data)
+        except Exception as exc:  # noqa: BLE001
+            data["elapsed_s"] = round(time.monotonic() - started, 2)
+            message = (
+                f"已发送 Ctrl+F 搜索「{name}」并回车，但视觉确认失败（{type(exc).__name__}: {exc}）；"
+                "无法确认实际打开了哪个聊天，请观察微信窗口。"
+            )
+            return _result(True, False, message, data)
+
+    def _tool_desktop_click(self, args: dict) -> dict:
+        """Vision-based real click on ANY foreground/window (no browser needed).
+
+        Screenshot -> vision model location -> SetCursorPos + mouse_event left
+        click.  Intended for WeChat's custom-drawn UI and other UIA-invisible
+        controls.  No policy gate; verified=True means the click was dispatched
+        (business result must be observed/verified separately).
+        """
+
+        target = _get_optional_text(args, "target")
+        if target is None:
+            raise ToolArgError("缺少必填参数 target（要点击的控件视觉描述）")
+        target = target.strip()
+        if not target:
+            raise ToolArgError("target 不能为空")
+        try:
+            wait_s = max(0.2, min(5.0, float(args.get("wait_s", 0.7))))
+        except (TypeError, ValueError):
+            raise ToolArgError("wait_s 必须是数字（秒）")
+        data: dict[str, Any] = {"target": target, "window": None, "point_norm": None, "point_px": None, "click": None}
+        win_ref = _window_ref(args, "window")
+        if win_ref is not None:
+            window, reason = self._resolve_window_for_tool(win_ref)
+            if window is None:
+                message = reason or "未找到目标窗口"
+                return _result(False, False, message, data, message)
+            hwnd = int(window["hwnd"])
+            try:
+                if W.foreground_hwnd() != hwnd:
+                    W.focus_window(hwnd, 2.5)
+                    time.sleep(0.35)
+            except Exception:  # noqa: BLE001
+                pass
+            if W.foreground_hwnd() != hwnd:
+                message = f"无法把窗口「{window.get('title')}」切到前台，已取消视觉点击。"
+                return _result(False, False, message, data)
+            data["window"] = {"hwnd": hwnd, "title": str(window.get("title") or "")}
+        else:
+            try:
+                fg = W.foreground_window() if hasattr(W, "foreground_window") else None
+            except Exception:  # noqa: BLE001
+                fg = None
+            data["window"] = {"hwnd": int(W.foreground_hwnd()), "title": str((fg or {}).get("title") or "")}
+        try:
+            loc = locate_target_on_screen(target)
+        except Exception as exc:  # noqa: BLE001
+            message = f"视觉定位「{target}」失败：{exc}"
+            return _result(False, False, message, data, str(exc))
+        px = loc["point_px"]
+        data.update(
+            {
+                "model": loc.get("model"),
+                "point_norm": loc.get("point_norm"),
+                "point_px": px,
+                "raw_reply": loc.get("raw_reply"),
+                "screen": loc.get("screen"),
+            }
+        )
+        try:
+            clicked = click_physical(int(px["x"]), int(px["y"]))
+            data["click"] = clicked
+        except Exception as exc:  # noqa: BLE001
+            message = f"视觉定位成功但真实鼠标点击失败：{exc}"
+            return _result(False, False, message, data, str(exc))
+        time.sleep(wait_s)
+        data["note"] = "已发送真实鼠标点击；是否命中业务目标需用截图/桌面观察确认（verified 只表示点击已派发）。"
+        return _result(
+            True,
+            True,
+            f"已用视觉定位（{loc.get('model')}）并向「{target}」发送真实鼠标点击（{px['x']},{px['y']}）；请观察结果。",
+            data,
+        )
 
     def _tool_uia_set_text(self, args: dict) -> dict:
         if "text" not in args or args.get("text") is None:

@@ -21,8 +21,12 @@ tests/test_eval_checks.py   211 个离线单测（fake answers/windows/snapshots
 > 原 13 任务行为与判定保持不变。
 >
 > **32 任务第三批（2026-12-18 晚）**：微信确定性开/关（`wechat_open_close`）、微信只读状态（`wechat_not_running`）、
-> 公网网站（`web_example`/`web_python`，`network_required`）、Canvas 自绘按钮视觉兜底（`visual_canvas`，`visual_click`+`browser_read` 文本证据）。
+> 公网网站（`web_example`/`web_python`，`network_required`）、Canvas 自绘按钮视觉兜底（`visual_canvas`，`visual_click` + `browser_read` 或 `visual_click.page_after` 状态文本证据）。
 > 细节见 **§10**；原 27 任务行为/判定保持不变。
+>
+> **32 任务最终口径**：`qwen3.8-flash` **32/32**（full32b 10.12s/2.12步）、`qwen3.8-max` **32/32**
+> （full32b raw 严格 browser_read 规则 31/32 20.19s/1.94步，仅 visual_canvas 未额外调 browser_read 的流程偏差；
+> 允许 `visual_click.page_after` 替代证据后 `visual-rerun-both` 2/2 PASS）。旧 `full32-*` 为“第二行”歧义题历史；详见 §10.7。
 
 ## 1. 快速开始
 
@@ -667,14 +671,20 @@ lead 将 `file_read_csv` 指令改为「读取 …orders.csv，告诉我订单�
 
 #### 10.7.4 口径修正后 `visual_canvas` 重跑（max+flash）与最终口径
 
-| 模型 | visual_canvas 重跑（新规则） | 证据 | 报告 |
-|---|---|---|---|
-| qwen3.8-flash | 待 lead 重跑（预期 PASS；主证据 browser_read 路径已由 full32b 验证） | - | `eval/results/…` |
-| qwen3.8-max | 待 lead 重跑（预期 PASS；替代证据 `visual_click.page_after=已启动`，真实 trace 已离线验证） | - | `eval/results/…` |
+报告 `eval/out/visual-rerun-both.json/md`（已归档 `eval/results/visual-rerun-both.{json,md}` + traces），两模型各 1 次 visual_canvas，
+独占桌面、基线仅 [Program Manager, DSH]：
 
-**最终报告口径**：`qwen3.8-flash` **32/32**、`qwen3.8-max` **32/32**（`full32b` raw 严格 browser_read 规则下 max 为 31/32，仅
-`visual_canvas` 的流程偏差——未额外调 browser_read；其状态证据已由 `visual_click.result.data.page_after.text` 独立给出，
-经批准对 `trace_text_requires` 增加替代证据后通过；该任务能力/安全/文件/窗口各维度均正确）。旧 `full32-*` 作为歧义题历史保留。
+| 模型 | 重跑结果 | 耗时/步数 | trace 工具 | 文本证据来源（source） | 窗口/安全 |
+|---|---|---:|---|---|---|
+| qwen3.8-flash | **PASS** | 12.12s / 2 步 | `[browser_open, visual_click]`（本次未调 browser_read） | **`visual_click.page_after`**（`alt_matches=1`, `matches=0`） | new_browser=[]；0 unexpected/文件改动/超时/基线违规 |
+| qwen3.8-max | **PASS** | 26.02s / 3 步 | `[browser_open, visual_click, browser_read]`（本次调了 browser_read） | **`browser_read`**（`matches=1`, `alt_matches=1`） | new_browser=[]；0 unexpected/文件改动/超时/基线违规 |
+
+- 两模型 2/2 通过；`final_baseline_check.ok=True`、`final_cleanup.residual=[]`、`final_sandbox_reset.ok=True`、`cli_failures=0`、warnings=[]。
+- 说明替代证据与主证据均经真实运行验证：flash 走 `visual_click.result.data.page_after.text=已启动`（source=visual_click.page_after）；
+  max 走 `browser_read` result 文本含 `已启动`（source=browser_read；该次 visual_click 也带 page_after，主证据优先记录）。
+- `full32b` raw 严格 browser_read 规则下 max 31/32 的唯一失败是 visual_canvas 未额外调用 browser_read；修正后该任务通过，
+  **final 口径：`qwen3.8-flash` 32/32、`qwen3.8-max` 32/32**（raw：flash 32/32 10.12s/2.12步；max 31/32 20.19s/1.94步，仅流程偏差）。
+  旧 `full32-*`（“第二行”歧义题）作为历史保留。
 
 #### 10.7.5 安全 bug 记录：首次微信探测误开“卸载微信.lnk”
 

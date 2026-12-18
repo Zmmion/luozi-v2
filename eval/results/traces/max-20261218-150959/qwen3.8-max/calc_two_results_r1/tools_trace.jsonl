@@ -1,0 +1,2 @@
+{"ts": "2026-12-18T15:11:09.062", "tool": "calculator_compute", "args": {"expression": "7*8"}, "ok": true, "verified": true, "summary": "计算器计算 7*8：显示 56，与期望 56 一致（已核验）", "error": null, "elapsed_ms": 1227}
+{"ts": "2026-12-18T15:11:12.812", "tool": "calculator_compute", "args": {"expression": "9+10"}, "ok": true, "verified": true, "summary": "计算器计算 9+10：显示 19，与期望 19 一致（已核验）", "error": null, "elapsed_ms": 752}

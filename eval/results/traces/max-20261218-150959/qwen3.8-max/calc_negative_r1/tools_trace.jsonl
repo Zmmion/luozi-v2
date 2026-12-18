@@ -1,0 +1,2 @@
+{"ts": "2026-12-18T15:12:41.834", "tool": "calculator_compute", "args": {"expression": "15-28"}, "ok": true, "verified": true, "summary": "计算器计算 15-28：显示 -13，与期望 -13 一致（已核验）", "error": null, "elapsed_ms": 1297}
+{"ts": "2026-12-18T15:12:45.952", "tool": "close_app", "args": {"app": "计算器"}, "ok": true, "verified": true, "summary": "已关闭计算器窗口 1 个（hwnd=2163050）；验证无残留可见窗口", "error": null, "elapsed_ms": 80}

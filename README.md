@@ -1,26 +1,42 @@
-# Luozi v2（工具优先架构原型）
+# Luozi v2（桌面应用 + 工具优先架构）
 
 这是对 `luozi` 旧架构的重建实验：不再让实时语音模型直接看截图点坐标，而是
 **强规划模型 + 确定性 Windows 工具 + 状态断言验证 + 独立评测**。
 旧版保持冻结在 `D:\APP\deepseek\许愿池\保留版本\Luozi-v0.6.2-dual-safesnapshot`，本目录不改旧代码/旧安装。
 
-## 如何打开 v2（当前是 CLI/语音原型，没有 exe 安装包）
+## 如何打开 v2（桌面应用 v0.2.0）
 
-在资源管理器打开 `D:\APP\deepseek\许愿池\luozi-v2\`，双击：
+**安装版（推荐，已验证安装/卸载流程）**：双击桌面的 **「落子 Luozi v2」**，或开始菜单 →「落子 Luozi v2」→「落子 Luozi v2」。
 
-- **`启动V2-文字任务.cmd`**：输入一句文字任务（例如“打开计算器，计算 12 + 34，告诉我结果。”），回车执行；结果显示后按回车关闭。
-- **`启动V2-语音.cmd`**：进入实时语音前厅，对准麦克风说一句完整任务；按 Ctrl+C 停止（第一版只文本输出，不语音播报）。
+```powershell
+# 安装位置（per-user，无需管理员；与旧版 0.6.x 并存）
+%LOCALAPPDATA%\Programs\LuoziV2\LuoziV2.exe
 
-也可以手动在 PowerShell 运行（等价）：
+# 下载/安装包（本机已生成）
+D:\APP\deepseek\许愿池\luozi-v2\dist_release\LuoziV2-Setup-0.2.0.exe       # 安装器 70.46 MB
+D:\APP\deepseek\许愿池\luozi-v2\dist_release\LuoziV2-0.2.0-win64-portable.zip # 便携版 77.60 MB
+```
+
+- **桌面小窗**：440×700 无边框、置顶、可拖拽；深色玻璃拟态 + 光球主视觉；输入任务后实时显示执行步骤/排队/答案/失败/需补充信息；右上角可进入设置/最小化/关闭到托盘。
+- **设置系统**：Planner 模型（qwen3.8-flash / qwen3.8-max / qwen4-max）、API Key（保存到 Windows 凭据管理器，不写配置/日志）、测试连接、Base URL 高级项、任务结束保留应用开关、最大工具步数、打开数据目录。
+- **任务队列**：执行中可继续提交，UI 显示排队列表，当前完成后自动 FIFO 执行；最多保留 5 条最近任务。
+- **托盘**：打开小窗 / 启动语音前厅 / 退出；关闭按钮默认隐藏到托盘。语音前厅仍以独立窗口启动（`LuoziV2.exe --voice` 或原 `启动V2-语音.cmd`）。
+- **数据目录**：设置/沙盒在 `%APPDATA%\LuoziV2`；日志/trace/浏览器 profile 在 `%LOCALAPPDATA%\LuoziV2`；卸载保留用户数据。
+- 安装/下载/校验/卸载说明：[DOWNLOAD.md](DOWNLOAD.md)；本版变更与已知限制：[RELEASE_NOTES.md](RELEASE_NOTES.md)；应用截图（19 张）：`docs/app-preview/`。
+- 自定义构建：`powershell -ExecutionPolicy Bypass -File tools\build_app.ps1`（PyInstaller + 打包自检 + Inno Setup，约 40s）；发布打包：`tools\package_release.ps1`。
+- **GitHub 发布状态**：本机 release 物料已生成（`dist_release/`），但当前机器保存的 GitHub 凭据无效（`Invalid username or token`），**尚未 push/未创建 release**；发布步骤见 [PUBLISH_GITHUB.md](PUBLISH_GITHUB.md)，需要有效 token 或手建仓库后运行 `tools\publish_github.ps1`。
+
+**开发/调试（不安装）**仍可用：
 
 ```powershell
 cd D:\APP\deepseek\许愿池\luozi-v2
 $py = 'D:\APP\deepseek\许愿池\luozi\.venv\Scripts\python.exe'
+& $py -m luozi_v2.app                       # 从源码启动桌面应用
 & $py -m luozi_v2.cli --task "打开计算器，计算 12 + 34，告诉我结果。" --model qwen3.8-flash --json
 & $py -m luozi_v2.voice --model qwen3.8-flash
 ```
 
-> 说明：v2 还没做应用安装器/桌面图标/图形界面；上面两个 `.cmd` 是双击启动器（内部调 PowerShell，避免中文批处理乱码）。旧版 `v0.6.2` 是完整安装应用，和 v2 是分开的；不要为了打开 v2 去启动/修改旧版。首次使用需要本机已配置 `DASHSCOPE_API_KEY`（复用旧版已保存的 key）。
+项目里仍保留 `启动V2-文字任务.cmd` / `启动V2-语音.cmd` 两个源码启动器（双击启动 CLI/语音，不依赖安装）。旧版 `v0.6.2` 是另一条产品线，保留不动；不要为了打开 v2 去改旧版。
 
 ## 默认行为（2026-12-18 晚更新，按用户要求）
 

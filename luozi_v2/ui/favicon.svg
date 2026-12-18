@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#131b3e"/><stop offset="1" stop-color="#070b1a"/>
+    </linearGradient>
+    <radialGradient id="orb" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(24 22) rotate(48) scale(36)">
+      <stop stop-color="#bfc7ff"/><stop offset=".32" stop-color="#7b84fc"/><stop offset=".64" stop-color="#7350ec"/><stop offset="1" stop-color="#2a1c7a"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="8" y1="10" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7c86ff"/><stop offset=".55" stop-color="#b18bff"/><stop offset="1" stop-color="#42e8d0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="18" fill="url(#bg)"/>
+  <rect x="2.8" y="2.8" width="58.4" height="58.4" rx="17.2" fill="none" stroke="url(#ring)" stroke-opacity=".5" stroke-width="1.6"/>
+  <circle cx="32" cy="32" r="21" fill="none" stroke="url(#ring)" stroke-opacity=".45" stroke-width="2" stroke-dasharray="34 14"/>
+  <circle cx="32" cy="32" r="15" fill="url(#orb)"/>
+  <ellipse cx="26.6" cy="25.6" rx="5.4" ry="3.6" fill="#fff" fill-opacity=".5" transform="rotate(-26 26.6 25.6)"/>
+  <circle cx="48.5" cy="18" r="2.6" fill="#8ffff0"/>
+  <circle cx="48.5" cy="18" r="5.4" fill="#42e8d0" fill-opacity=".22"/>
+</svg>

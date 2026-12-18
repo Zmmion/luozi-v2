@@ -9,3 +9,9 @@ _work/
 # runtime sandbox (fixtures live in eval/fixtures/sandbox)
 _sandbox/
 
+# packaging outputs (tools/build_app.ps1 / tools/package_release.ps1); never committed
+dist_app/
+dist_installer/
+dist_release/
+*.spec
+

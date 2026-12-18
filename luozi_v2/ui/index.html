@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-boot="loading">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#070B1A" />
+  <title>落子 Luozi v2</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <!-- ── Inline icon sprite (no network, no emoji) ─────────────────────── -->
+  <svg class="sprite" aria-hidden="true" focusable="false" width="0" height="0">
+    <defs>
+      <linearGradient id="g-brand" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
+        <stop stop-color="#7C86FF" /><stop offset=".55" stop-color="#A879FF" /><stop offset="1" stop-color="#3EE6D0" />
+      </linearGradient>
+    </defs>
+    <symbol id="i-brand" viewBox="0 0 28 28">
+      <rect x="1.2" y="1.2" width="25.6" height="25.6" rx="8.6" fill="url(#g-brand)" fill-opacity=".16" stroke="url(#g-brand)" stroke-width="1.3" />
+      <circle cx="14" cy="14" r="6" fill="url(#g-brand)" />
+      <circle cx="11.9" cy="11.9" r="1.9" fill="#fff" fill-opacity=".72" />
+      <path d="M21.8 7.4a10 10 0 0 1 2 4.3" stroke="#8FFFF0" stroke-width="1.4" stroke-linecap="round" fill="none" />
+    </symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2.5a3 3 0 0 0-3 3v6.5a3 3 0 0 0 6 0V5.5a3 3 0 0 0-3-3Z" /><path d="M19 10.5v1.5a7 7 0 0 1-14 0v-1.5M12 19v2.5" /></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z" /><path d="M20 3v4M22 5h-4M4 17v2M5 18H3" /></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 12l6-6 6 6" /></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6" /></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 18l-6-6 6-6" /></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+    <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="m8.4 12.2 2.5 2.5 4.7-5.2" /></symbol>
+    <symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="m9 9 6 6M15 9l-6 6" /></symbol>
+    <symbol id="i-alert-triangle" viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" /><path d="M12 9v4M12 17h.01" /></symbol>
+    <symbol id="i-alert-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7.5V13M12 16.5h.01" /></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 7.5h.01" /></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M9.2 9a2.9 2.9 0 0 1 5.64 1c0 2-2.84 2.6-2.84 4M12 17.2h.01" /></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5" /><path d="M15.5 8.5V6A2.5 2.5 0 0 0 13 3.5H6A2.5 2.5 0 0 0 3.5 6v7A2.5 2.5 0 0 0 6 15.5h2.5" /></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 6.5h16M9 6.5V4.8A1.3 1.3 0 0 1 10.3 3.5h3.4A1.3 1.3 0 0 1 15 4.8v1.7M18.5 6.5l-.9 12.2a2 2 0 0 1-2 1.8H8.4a2 2 0 0 1-2-1.8L5.5 6.5M10 10.5v5.5M14 10.5v5.5" /></symbol>
+    <symbol id="i-clean" viewBox="0 0 24 24"><path d="m14 4 6 6M11 7l6 6-7.5 7.5L2 21l.5-7.5L11 7ZM8.5 9.5l6 6" /></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6M20.5 3.5V9H15" /></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 19.5h17a1.5 1.5 0 0 0 1.5-1.5V7.5A1.5 1.5 0 0 0 20.5 6h-7.2a1.5 1.5 0 0 1-1.25-.67l-.83-1.25a1.5 1.5 0 0 0-1.25-.68H3.5A1.5 1.5 0 0 0 2 4.9V18a1.5 1.5 0 0 0 1.5 1.5Z" /></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 21.5s8-4.1 8-10.2V5.2L12 2.3 4 5.2v6.1c0 6.1 8 10.2 8 10.2Z" /><path d="m8.7 11.8 2.3 2.3 4.3-4.4" /></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 5.5 6.5 6.5L9 18.5" /></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" /><path d="M12 7.5V12l3 2" /></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2.5 4 13.5h7l-1 8 9-11h-7l1-8Z" /></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.8" /><path d="M3.5 12h17M12 3.2c2.4 2.5 3.6 5.4 3.6 8.8S14.4 18.3 12 20.8C9.6 18.3 8.4 15.4 8.4 12S9.6 5.7 12 3.2Z" /></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m5 7 5 5-5 5M12.5 17.5h6.5" /></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2.4" /><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M8 14h8" /></symbol>
+    <symbol id="i-pointer" viewBox="0 0 24 24"><path d="M4.04 4.69a.5.5 0 0 1 .65-.65l16 6.5a.5.5 0 0 1-.06.95l-6.12 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.12a.5.5 0 0 1-.95.07l-6.5-16Z" /></symbol>
+    <symbol id="i-window" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5" /><path d="M3 9.2h18M7 6.8h.01M10 6.8h.01" /></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20.5 20.5-4.2-4.2" /></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-6M4 11V3M12 21v-9M12 8V3M20 21v-4M20 13V3M1.5 15h5M9.5 8h5M17.5 17h5" /></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8.5 6h12M8.5 12h12M8.5 18h12M3.5 6h.01M3.5 12h.01M3.5 18h.01" /></symbol>
+    <symbol id="i-wave" viewBox="0 0 24 24"><path d="M2.5 10.5v3M6.5 7v10M10.5 3.5v17M14.5 8v8M18.5 5.5v13M21.5 10.5v3" /></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.2 12S5.8 5.2 12 5.2 21.8 12 21.8 12 18.2 18.8 12 18.8 2.2 12 2.2 12Z" /><circle cx="12" cy="12" r="3" /></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.7 5.4A9.7 9.7 0 0 1 12 5.2c6.2 0 9.8 6.8 9.8 6.8a17.8 17.8 0 0 1-2.7 3.7M6.5 6.8A17.3 17.3 0 0 0 2.2 12S5.8 18.8 12 18.8c1.6 0 3-.4 4.3-1M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18" /></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5" /><path d="M8 10.5V7.3a4 4 0 0 1 8 0v3.2M12 14.5v2.5" /></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9.5 21H5.5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 16.5l4.5-4.5L16 7.5M20.5 12H9" /></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5 19.5 12 7 19.5v-15Z" /></symbol>
+    <symbol id="i-calculator" viewBox="0 0 24 24"><rect x="4.5" y="2.5" width="15" height="19" rx="2.6" /><path d="M8 6.5h8M8 11h.01M12 11h.01M16 11h.01M8 14.5h.01M12 14.5h.01M16 14.5h.01M8 18h.01M12 18h.01M16 18h.01" /></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-12.3 7.6L3 21l1.9-5.2A8.5 8.5 0 1 1 21 11.5Z" /></symbol>
+    <symbol id="i-compass" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="m15.5 8.5-2.1 5-5 2.1 2.1-5 5-2.1Z" /></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2.5v5M15 2.5v5M6.5 7.5h11v3.5a5.5 5.5 0 0 1-11 0V7.5ZM12 16.5V22" /></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4.5" /></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9M6.6 6.4a8 8 0 1 0 10.8 0" /></symbol>
+    <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none" /></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.6 5.7 6.2.7-4.6 4.2 1.2 6.1L12 16.8 6.6 19.7l1.2-6.1L3.2 9.4l6.2-.7L12 3Z" /></symbol>
+  </svg>
+
+  <!-- ── Ambient background ─────────────────────────────────────────────── -->
+  <div class="backdrop" aria-hidden="true">
+    <span class="backdrop__aurora backdrop__aurora--a"></span>
+    <span class="backdrop__aurora backdrop__aurora--b"></span>
+    <span class="backdrop__aurora backdrop__aurora--c"></span>
+    <span class="backdrop__grain"></span>
+    <span class="backdrop__vignette"></span>
+  </div>
+
+  <div class="app" id="app" data-mode="boot" data-view="home" data-phase="idle" data-busy="false" data-offline="false">
+    <!-- ── Custom titlebar (drag region) ──────────────────────────────── -->
+    <header class="titlebar" aria-label="窗口标题栏">
+      <div class="titlebar__drag pywebview-drag-region" id="dragRegion">
+        <div class="brand">
+          <span class="brand__mark" aria-hidden="true"><svg class="ico"><use href="#i-brand" /></svg></span>
+          <span class="brand__name">落子</span>
+          <span class="brand__ver" aria-label="版本 2">v2</span>
+          <span class="brand__state" id="brandState" data-state="idle" title="本地服务在线">
+            <i class="brand__dot" aria-hidden="true"></i><span class="brand__state-text" id="brandStateText">在线</span>
+          </span>
+        </div>
+      </div>
+      <div class="titlebar__actions">
+        <button class="icon-btn" id="btnSettings" type="button" title="设置" aria-label="打开设置" aria-haspopup="dialog">
+          <svg class="ico"><use href="#i-gear" /></svg>
+        </button>
+        <button class="icon-btn" id="btnMinimize" type="button" title="最小化" aria-label="最小化窗口">
+          <svg class="ico"><use href="#i-minus" /></svg>
+        </button>
+        <button class="icon-btn icon-btn--close" id="btnClose" type="button" title="关闭到托盘（任务不中断）" aria-label="关闭到托盘">
+          <svg class="ico"><use href="#i-x" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <!-- ══════════════════ HOME VIEW ══════════════════ -->
+      <section class="view view--home" id="viewHome" aria-label="落子主界面">
+        <!-- Hero -->
+        <section class="hero" aria-label="落子">
+          <div class="orb" id="orb" aria-hidden="true">
+            <span class="orb__glow"></span>
+            <span class="orb__halo"></span>
+            <span class="orb__ring"></span>
+            <span class="orb__ring orb__ring--inner"></span>
+            <span class="orb__core"><span class="orb__glyph">落</span></span>
+            <span class="orb__orbit"><i></i></span>
+            <svg class="orb__spark orb__spark--a"><use href="#i-sparkles" /></svg>
+            <svg class="orb__spark orb__spark--b"><use href="#i-sparkles" /></svg>
+          </div>
+          <div class="hero__copy">
+            <div class="hero__eyebrow">
+              <span class="status-pill" id="statusPill" data-state="idle" role="status" aria-live="polite">
+                <i class="status-pill__dot" aria-hidden="true"></i><span id="statusText">空闲 · 随时待命</span>
+              </span>
+            </div>
+            <h1 class="hero__title">说一句，<span class="grad-text">落子来做。</span></h1>
+            <p class="hero__sub">打开应用、点击输入、搜索浏览 —— 你只管开口。</p>
+          </div>
+        </section>
+
+        <!-- History bar (shown when there is at least one finished task) -->
+        <div class="feedbar" id="feedBar" hidden>
+          <span class="feedbar__title">
+            <svg class="ico" aria-hidden="true"><use href="#i-clock" /></svg>
+            <b>最近任务</b><span id="feedBarCount">0 / 5</span>
+          </span>
+          <button class="feed__clear" id="btnClearHistory" type="button" title="清空已完成的任务记录（不影响正在执行的任务）">
+            <svg class="ico" aria-hidden="true"><use href="#i-trash" /></svg><span>清空历史</span>
+          </button>
+        </div>
+
+        <!-- Scrollable task feed -->
+        <div class="feed" id="feed" tabindex="-1" role="log" aria-label="任务记录">
+          <div class="feed__inner" id="feedInner"></div>
+        </div>
+
+        <!-- Bottom dock -->
+        <div class="dock">
+          <!-- Voice front-desk inline notice -->
+          <div class="voice-notice" id="voiceNotice" role="status" hidden>
+            <span class="voice-notice__ico" aria-hidden="true"><svg class="ico"><use href="#i-wave" /></svg></span>
+            <span class="voice-notice__text" id="voiceNoticeText">语音前厅已启动（独立窗口），按 Ctrl+C 停止</span>
+            <button class="voice-notice__x" id="btnCloseVoiceNotice" type="button" aria-label="关闭提示" title="关闭提示">
+              <svg class="ico"><use href="#i-x" /></svg>
+            </button>
+          </div>
+
+          <!-- Queue tray -->
+          <div class="queue" id="queueTray" aria-live="polite" hidden>
+            <div class="queue__head">
+              <span class="queue__title">
+                <svg class="ico" aria-hidden="true"><use href="#i-list" /></svg>
+                <span>待执行</span><span class="queue__count" id="queueCount">1</span>
+              </span>
+              <span class="queue__hint">已排队，当前完成后自动执行</span>
+            </div>
+            <ol class="queue__list" id="queueList"></ol>
+          </div>
+
+          <!-- Example chips -->
+          <div class="chips" aria-label="示例任务">
+            <span class="chips__label"><svg class="ico" aria-hidden="true"><use href="#i-sparkles" /></svg>试试</span>
+            <div class="chips__list">
+              <button class="chip" type="button" data-fill="打开计算器，计算 12 + 34，告诉我结果" title="填入输入框">打开计算器，计算 12 + 34</button>
+              <button class="chip" type="button" data-fill="打开电赛小组的聊天框" title="填入输入框">打开电赛小组的聊天框</button>
+              <button class="chip" type="button" data-fill="打开夸克" title="填入输入框">打开夸克</button>
+              <button class="chip" type="button" data-fill="搜索冒险王" title="填入输入框">搜索冒险王</button>
+            </div>
+          </div>
+
+          <!-- Composer -->
+          <div class="composer" id="composer">
+            <div class="composer__field">
+              <textarea id="taskInput" rows="2" maxlength="2000" spellcheck="false" autocomplete="off"
+                placeholder="想让我做什么？例如：打开电赛小组的聊天框…" aria-label="任务内容"></textarea>
+              <div class="composer__meta">
+                <span class="composer__hint" id="inputHint">
+                  <svg class="ico" aria-hidden="true"><use href="#i-keyboard" /></svg>
+                  <span id="inputHintText">Ctrl + Enter 发送</span>
+                </span>
+                <span class="composer__count" id="charCount" hidden>0 / 2000</span>
+              </div>
+            </div>
+            <div class="composer__actions">
+              <button class="btn btn--voice" id="btnVoice" type="button" title="启动语音前厅（独立窗口）">
+                <span class="btn__ico" id="voiceBtnIco"><svg class="ico"><use href="#i-mic" /></svg></span>
+                <span class="btn__label" id="voiceLabel">语音</span>
+              </button>
+              <span class="composer__spacer"></span>
+              <button class="btn btn--primary" id="btnSubmit" type="button" title="提交任务（Ctrl + Enter）">
+                <span class="btn__shine" aria-hidden="true"></span>
+                <span class="btn__ico"><svg class="ico"><use href="#i-sparkles" /></svg></span>
+                <span class="btn__label" id="submitLabel">交给落子</span>
+                <span class="btn__arrow" aria-hidden="true"><svg class="ico"><use href="#i-arrow-up" /></svg></span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Bottom status bar -->
+          <footer class="statusbar" aria-label="状态栏">
+            <span class="statusbar__item statusbar__model" id="footerModel" title="当前 Planner 模型">
+              <svg class="ico" aria-hidden="true"><use href="#i-zap" /></svg><span id="footerModelText">qwen3.8-flash</span>
+            </span>
+            <span class="statusbar__sep" aria-hidden="true"></span>
+            <span class="statusbar__item statusbar__keep" id="footerKeep" title="可在设置中修改">
+              <svg class="ico" aria-hidden="true"><use href="#i-shield" /></svg><span id="footerKeepText">任务结束不自动关应用</span>
+            </span>
+            <span class="statusbar__spacer"></span>
+            <span class="statusbar__mode" id="footerMode" title="Mock 演示模式：不会真实操作电脑" hidden><i aria-hidden="true"></i>演示</span>
+            <span class="statusbar__item statusbar__ver" id="footerVersion">v0.2.0</span>
+          </footer>
+        </div>
+      </section>
+
+      <!-- ══════════════════ SETTINGS VIEW ══════════════════ -->
+      <section class="view view--settings" id="viewSettings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" aria-hidden="true">
+        <header class="set-head">
+          <button class="back-btn" id="btnBack" type="button" title="返回主界面（Esc）">
+            <svg class="ico" aria-hidden="true"><use href="#i-arrow-left" /></svg><span>返回主界面</span>
+          </button>
+          <div class="set-head__title">
+            <h1 id="settingsTitle">设置</h1>
+            <span>偏好与连接</span>
+          </div>
+          <button class="icon-btn icon-btn--soft set-head__x" id="btnSettingsClose" type="button" title="关闭设置（Esc）" aria-label="关闭设置">
+            <svg class="ico"><use href="#i-x" /></svg>
+          </button>
+        </header>
+
+        <div class="set-scroll" id="settingsScroll" tabindex="-1">
+          <div class="form-alert" id="formAlert" role="alert" hidden>
+            <svg class="ico" aria-hidden="true"><use href="#i-alert-circle" /></svg>
+            <span id="formAlertText"></span>
+            <button class="form-alert__x" id="btnAlertClose" type="button" aria-label="关闭提示"><svg class="ico"><use href="#i-x" /></svg></button>
+          </div>
+
+          <!-- Model & API -->
+          <section class="panel" aria-labelledby="panelModelTitle">
+            <div class="panel__head">
+              <span class="panel__ico panel__ico--indigo" aria-hidden="true"><svg class="ico"><use href="#i-sparkles" /></svg></span>
+              <div class="panel__head-text">
+                <h2 id="panelModelTitle">模型与接口</h2>
+                <p>Planner 负责读懂任务，并决定下一步动作</p>
+              </div>
+            </div>
+
+            <div class="field">
+              <div class="field__label">
+                <label for="modelSelect">Planner 模型</label>
+                <span class="mini-badge" id="modelBadge">推荐 · 更快</span>
+              </div>
+              <div class="select-wrap">
+                <select id="modelSelect" aria-describedby="modelHint">
+                  <option value="qwen3.8-flash">qwen3.8-flash · 推荐 / 更快</option>
+                  <option value="qwen3.8-max">qwen3.8-max · 更强推理</option>
+                  <option value="qwen4-max">qwen4-max · 旗舰</option>
+                </select>
+                <svg class="ico select-wrap__chev" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+              </div>
+              <p class="field__hint" id="modelHint">Flash 响应更快，适合日常桌面任务；复杂多步任务可选 Max。</p>
+            </div>
+
+            <div class="field">
+              <div class="field__label">
+                <label for="apiKeyInput">API Key</label>
+                <span class="key-state" id="keyState" data-state="empty"><svg class="ico" aria-hidden="true"><use href="#i-shield" /></svg><span id="keyStateText">未配置</span></span>
+              </div>
+              <div class="input-wrap">
+                <span class="input-wrap__lead" aria-hidden="true"><svg class="ico"><use href="#i-lock" /></svg></span>
+                <input id="apiKeyInput" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"
+                  placeholder="尚未配置 · 粘贴你的 API Key" aria-describedby="keyHint" />
+                <button class="input-wrap__trail" id="btnToggleKey" type="button" aria-label="显示或隐藏 API Key" aria-pressed="false" title="显示 / 隐藏">
+                  <svg class="ico" id="eyeIco"><use href="#i-eye" /></svg>
+                </button>
+              </div>
+              <div class="field__row">
+                <p class="field__hint" id="keyHint">Key 仅保存在本机 Windows 凭据管理器，不会以明文显示，也不会写入日志。</p>
+                <button class="text-btn text-btn--danger" id="btnClearKey" type="button">清除 Key</button>
+              </div>
+            </div>
+
+            <div class="test-row">
+              <button class="btn btn--ghost btn--sm" id="btnTestApi" type="button">
+                <span class="btn__ico" id="testBtnIco"><svg class="ico"><use href="#i-plug" /></svg></span>
+                <span class="btn__label" id="testLabel">测试连接</span>
+              </button>
+              <span class="test-row__note">使用<strong>已保存</strong>的配置与 Key；修改后请先保存</span>
+            </div>
+            <div class="test-result" id="testResult" role="status" aria-live="polite" hidden></div>
+
+            <details class="advanced" id="advancedBase">
+              <summary>
+                <span class="advanced__lead"><svg class="ico" aria-hidden="true"><use href="#i-sliders" /></svg><span>高级设置</span><span class="advanced__tag">Base URL</span></span>
+                <svg class="ico advanced__chev" aria-hidden="true"><use href="#i-chevron-down" /></svg>
+              </summary>
+              <div class="advanced__body">
+                <div class="field">
+                  <label for="baseUrlInput">接口 Base URL（可选）</label>
+                  <input id="baseUrlInput" type="url" inputmode="url" autocomplete="off" spellcheck="false"
+                    placeholder="默认：https://maas.qianwenaiapi.com/compatible-mode/v1" aria-describedby="baseUrlHint" />
+                  <p class="field__hint" id="baseUrlHint">留空即使用官方默认地址；仅当你使用兼容网关时填写，需以 http:// 或 https:// 开头。</p>
+                </div>
+              </div>
+            </details>
+          </section>
+
+          <!-- Behavior -->
+          <section class="panel" aria-labelledby="panelBehaviorTitle">
+            <div class="panel__head">
+              <span class="panel__ico panel__ico--violet" aria-hidden="true"><svg class="ico"><use href="#i-sliders" /></svg></span>
+              <div class="panel__head-text">
+                <h2 id="panelBehaviorTitle">行为</h2>
+                <p>任务如何执行，以及结束后如何收尾</p>
+              </div>
+            </div>
+
+            <div class="row row--switch">
+              <div class="row__text">
+                <div class="row__title" id="keepAppsTitle">任务结束保留应用</div>
+                <p class="row__desc" id="keepAppsDesc">不自动关闭计算器、浏览器等本次打开的应用</p>
+              </div>
+              <button class="switch" id="keepAppsToggle" type="button" role="switch" aria-checked="true" aria-labelledby="keepAppsTitle" aria-describedby="keepAppsDesc">
+                <span class="switch__knob"></span>
+              </button>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="field field--steps">
+              <div class="field__label">
+                <label for="maxStepsRange">最大工具步数</label>
+                <span class="step-value" id="maxStepsVal">8 步</span>
+              </div>
+              <div class="stepper">
+                <button class="round-btn" id="btnStepsMinus" type="button" aria-label="减少步数"><svg class="ico"><use href="#i-minus" /></svg></button>
+                <input type="range" id="maxStepsRange" min="4" max="12" step="1" value="8" aria-label="最大工具步数" />
+                <button class="round-btn" id="btnStepsPlus" type="button" aria-label="增加步数"><svg class="ico"><use href="#i-plus" /></svg></button>
+              </div>
+              <div class="range-scale" aria-hidden="true"><span>4 · 更快</span><span>12 · 更耐心</span></div>
+              <p class="field__hint">单次任务最多调用工具的轮数。步数越多能处理越复杂的任务，也会更耗时；建议保持 8。</p>
+            </div>
+          </section>
+
+          <!-- Voice -->
+          <section class="panel" aria-labelledby="panelVoiceTitle">
+            <div class="panel__head">
+              <span class="panel__ico panel__ico--teal" aria-hidden="true"><svg class="ico"><use href="#i-mic" /></svg></span>
+              <div class="panel__head-text">
+                <h2 id="panelVoiceTitle">语音前厅 <span class="mini-badge mini-badge--soft">可选</span></h2>
+                <p>用说话的方式派任务，同样走「落子」的执行队列</p>
+              </div>
+            </div>
+            <div class="voice-desc">
+              <p>语音前厅由独立进程运行；点击主界面语音按钮启动。启动后会弹出独立窗口，按 <kbd>Ctrl</kbd> + <kbd>C</kbd> 停止。</p>
+            </div>
+            <div class="voice-foot">
+              <span class="model-chip" title="语音前厅模型"><svg class="ico" aria-hidden="true"><use href="#i-wave" /></svg>qwen3.8-omni-flash-realtime</span>
+              <button class="btn btn--ghost btn--sm" id="btnVoiceSettings" type="button">
+                <span class="btn__ico" id="voiceSettingsIco"><svg class="ico"><use href="#i-mic" /></svg></span>
+                <span class="btn__label" id="voiceSettingsLabel">启动语音前厅</span>
+              </button>
+            </div>
+            <div class="inline-note" id="voiceStatus" role="status" hidden></div>
+          </section>
+
+          <!-- About / data -->
+          <section class="panel panel--about" aria-labelledby="panelAboutTitle">
+            <div class="about-head">
+              <span class="about-head__mark" aria-hidden="true"><svg class="ico"><use href="#i-brand" /></svg></span>
+              <div class="about-head__text">
+                <h2 id="panelAboutTitle">落子 Luozi <span class="about-head__ver" id="aboutVersion">v0.2.0</span></h2>
+                <p>本机 v2 原型 · 你的电脑，你的操作</p>
+              </div>
+              <span class="mini-badge mini-badge--soft">本机原型</span>
+            </div>
+            <div class="data-row">
+              <span class="data-row__label"><svg class="ico" aria-hidden="true"><use href="#i-folder" /></svg>数据目录</span>
+              <code class="data-path" id="dataDirText" title="">—</code>
+              <button class="btn btn--ghost btn--xs" id="btnOpenData" type="button">
+                <svg class="ico" aria-hidden="true"><use href="#i-external" /></svg><span>打开数据目录</span>
+              </button>
+            </div>
+            <p class="about-note">
+              <svg class="ico" aria-hidden="true"><use href="#i-shield" /></svg>
+              <span>API Key 不会以明文显示，也不会写入日志；所有任务都在本机执行。语音前厅为独立进程，可随时在其窗口按 Ctrl+C 停止。</span>
+            </p>
+            <div class="about-foot">
+              <span class="about-foot__hint">不常用？可直接退出落子（正在执行的任务会被中断）</span>
+              <button class="text-btn text-btn--danger" id="btnQuit" type="button">
+                <svg class="ico" aria-hidden="true"><use href="#i-power" /></svg><span id="quitLabel">退出落子</span>
+              </button>
+            </div>
+          </section>
+
+          <p class="set-sign">落子 Luozi v2 · 本机原型 · 截图与演示不包含任何 API Key 明文</p>
+        </div>
+
+        <footer class="set-foot">
+          <button class="btn btn--ghost btn--sm" id="btnResetDefaults" type="button">
+            <svg class="ico" aria-hidden="true"><use href="#i-refresh" /></svg><span>恢复默认</span>
+          </button>
+          <span class="set-foot__spacer"></span>
+          <span class="dirty-hint" id="dirtyHint" hidden><i aria-hidden="true"></i>有未保存的更改</span>
+          <button class="btn btn--primary btn--save" id="btnSave" type="button">
+            <span class="btn__shine" aria-hidden="true"></span>
+            <span class="btn__ico" id="saveIco"><svg class="ico"><use href="#i-check" /></svg></span>
+            <span class="btn__label" id="saveLabel">保存设置</span>
+          </button>
+        </footer>
+      </section>
+    </main>
+
+    <!-- ── Boot overlay ─────────────────────────────────────────────────── -->
+    <div class="boot" id="boot" data-state="loading" role="status" aria-live="polite">
+      <div class="boot__loading" id="bootLoading">
+        <div class="boot__orb" aria-hidden="true">
+          <span class="boot__orb-glow"></span>
+          <span class="boot__orb-ring"></span>
+          <span class="boot__orb-core"><span>落</span></span>
+        </div>
+        <div class="boot__brand"><svg class="ico" aria-hidden="true"><use href="#i-brand" /></svg><span>落子</span><em>v2</em></div>
+        <p class="boot__text" id="bootText">正在唤醒落子…</p>
+        <div class="boot__bar" aria-hidden="true"><i></i></div>
+      </div>
+      <div class="boot__error" id="bootError" hidden>
+        <span class="boot__err-ico" aria-hidden="true"><svg class="ico"><use href="#i-alert-triangle" /></svg></span>
+        <h2 id="bootErrorTitle">没能连接到本地服务</h2>
+        <p class="boot__err-detail" id="bootErrorDetail">请检查后端是否已启动，然后重试。</p>
+        <div class="boot__err-actions">
+          <button class="btn btn--primary btn--sm" id="btnBootRetry" type="button"><svg class="ico" aria-hidden="true"><use href="#i-refresh" /></svg><span>重试连接</span></button>
+          <button class="btn btn--ghost btn--sm" id="btnBootMock" type="button"><svg class="ico" aria-hidden="true"><use href="#i-play" /></svg><span>以演示模式预览</span></button>
+        </div>
+        <p class="boot__err-hint">演示模式使用内置 Mock 数据，不会执行任何真实操作。</p>
+      </div>
+    </div>
+
+    <!-- ── Mock cover for tray / quit simulation ───────────────────────── -->
+    <div class="cover" id="cover" hidden>
+      <div class="cover__card" role="dialog" aria-modal="true" aria-labelledby="coverTitle">
+        <span class="cover__ico" id="coverIcon" aria-hidden="true"><svg class="ico"><use href="#i-window" /></svg></span>
+        <h2 id="coverTitle">落子已收起到托盘</h2>
+        <p id="coverText">演示模式下窗口不会真的隐藏。</p>
+        <button class="btn btn--primary btn--sm" id="btnCoverBack" type="button"><span class="btn__label" id="coverBackLabel">回到落子</span></button>
+        <span class="cover__note">仅 Mock 演示 · 真实应用由系统托盘管理</span>
+      </div>
+    </div>
+
+    <!-- ── Toasts + screen-reader live region ──────────────────────────── -->
+    <div class="toasts" id="toasts" aria-live="polite"></div>
+    <div class="sr-only" id="srLive" aria-live="polite" aria-atomic="true"></div>
+  </div>
+
+  <noscript>
+    <div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#070B1A;color:#fff;font-family:Microsoft YaHei,sans-serif;text-align:center;padding:24px">
+      落子 v2 需要启用 JavaScript 才能运行。
+    </div>
+  </noscript>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

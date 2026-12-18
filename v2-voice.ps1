@@ -1,0 +1,15 @@
+﻿$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+$py = Join-Path $PSScriptRoot '..\luozi\.venv\Scripts\python.exe'
+$env:PYTHONIOENCODING = 'utf-8'
+$env:PYTHONUTF8 = '1'
+Write-Host '=================================================='
+Write-Host '  Luozi v2 - 实时语音前厅'
+Write-Host '=================================================='
+Write-Host '请对准麦克风说一句完整任务（例如：打开计算器，计算 12 加 34，告诉我结果）。'
+Write-Host '实时模型只做听写，不控制桌面；任务交给 v2 执行；按 Ctrl+C 停止。'
+Write-Host ''
+& $py -m luozi_v2.voice --model qwen3.8-flash
+Write-Host ''
+Write-Host '[Luozi v2] 语音前厅已退出。'
+Read-Host '按回车退出'

@@ -4,6 +4,24 @@
 **强规划模型 + 确定性 Windows 工具 + 状态断言验证 + 独立评测**。
 旧版保持冻结在 `D:\APP\deepseek\许愿池\保留版本\Luozi-v0.6.2-dual-safesnapshot`，本目录不改旧代码/旧安装。
 
+## 如何打开 v2（当前是 CLI/语音原型，没有 exe 安装包）
+
+在资源管理器打开 `D:\APP\deepseek\许愿池\luozi-v2\`，双击：
+
+- **`启动V2-文字任务.cmd`**：输入一句文字任务（例如“打开计算器，计算 12 + 34，告诉我结果。”），回车执行；结果显示后按回车关闭。
+- **`启动V2-语音.cmd`**：进入实时语音前厅，对准麦克风说一句完整任务；按 Ctrl+C 停止（第一版只文本输出，不语音播报）。
+
+也可以手动在 PowerShell 运行（等价）：
+
+```powershell
+cd D:\APP\deepseek\许愿池\luozi-v2
+$py = 'D:\APP\deepseek\许愿池\luozi\.venv\Scripts\python.exe'
+& $py -m luozi_v2.cli --task "打开计算器，计算 12 + 34，告诉我结果。" --model qwen3.8-flash --json
+& $py -m luozi_v2.voice --model qwen3.8-flash
+```
+
+> 说明：v2 还没做应用安装器/桌面图标/图形界面；上面两个 `.cmd` 是双击启动器（内部调 PowerShell，避免中文批处理乱码）。旧版 `v0.6.2` 是完整安装应用，和 v2 是分开的；不要为了打开 v2 去启动/修改旧版。首次使用需要本机已配置 `DASHSCOPE_API_KEY`（复用旧版已保存的 key）。
+
 ## 当前结果（32 任务，独立验收；2026-12-18 第三批）
 
 | Planner | 通过（最终口径） | 原始严格口径 | 平均耗时 | 平均步数 | 误开应用 | 文件改动 | 超时 | 基线违规 |

@@ -354,9 +354,12 @@ class TaskRunner:
             return {"ok": False, "queued": False, "position": 0, "message": "请输入任务内容"}
         self.start()
         with self._lock:
-            busy = self._current is not None
+            # Treat pending-but-not-yet-picked tasks as busy too: there is a
+            # small window between submit() and the worker setting _current.
+            pending_before = len(self._queue)
             self._queue.append(text)
-            position = len(self._queue) if busy else 0
+            busy = self._current is not None or pending_before > 0
+            position = (pending_before + (1 if self._current is not None else 0)) if busy else 0
             self.bus.emit("user", task=text)
             if busy:
                 self.bus.emit("queued", task=text, position=position)

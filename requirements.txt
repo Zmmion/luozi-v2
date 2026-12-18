@@ -6,3 +6,9 @@ Pillow>=10
 mss>=9
 # keyring optional (API key fallback: env / Windows user env / Credential Manager)
 keyring>=25
+# browser DOM skills (real Edge via Playwright; system Edge required, no browser download needed)
+playwright>=1.40
+# realtime voice front desk (microphone capture / websocket / WAV resampling)
+websockets>=12
+sounddevice>=0.4
+numpy>=1.24

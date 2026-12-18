@@ -100,6 +100,16 @@ luozi-v2/
 - **27 任务结果**：flash 27/27（10.64s avg/2.19 steps）、max 27/27（19.19s avg/2.00 steps）；0 误开应用、0 文件改动、0 超时、0 基线违规；分类结果见 EVALUATION §0。
 - 仍**未加入实时语音**（按 lead 建议后置）；未测试真实微信/公网网站/外部供应商模型/视觉坐标兜底。
 
+## 3.2 扩展（2026-12-18 第三批，32 任务 + 语音前厅）
+
+- **微信确定性窗口技能**：`open_app/close_app` 支持 `微信`（优先开始菜单精确 `微信.lnk`，排除 `卸载微信.lnk`/uninstall/修复）；`_app_matches` 永不把卸载器当微信；`open_app` 误启动卸载/修复窗口时立即关闭并返回 `safety_abort`；只做开关/状态，不读消息、不发送、不做微信内操作。`tests/test_wechat_safety.py` 回归测试。
+- **公网网站**：`browser_open {"url":"https://..."}` 可访问真实公网（已测 example.com、python.org）；`browser_read` 返回页面文本/控件；`browser_close` 关闭。评测要求联网并在报告中标 `network_required`。
+- **视觉兜底 `visual_click`**：`visual_tools.py`；默认 `gui-plus-2026-02-26`，失败回退 `qwen3-vl-plus`；仅本 ToolBox 自己的 Edge 会话 live 且能聚焦前台才执行；截屏→VLM 归一化坐标→物理像素→真实鼠标左键；前后 DOM 文本/URL 与截屏差异验证；返回 `page_before/page_after/dom_changed/verified` 等。**只用于无 DOM/UIA 的自绘控件**（如 Canvas 按钮），不是主控、不是通用桌面视觉点击；有误点风险，业务状态以 `browser_read`/`page_after` 为准。
+- **实时语音前厅**：`voice.py`/`voice_realtime.py`；Qwen Realtime `tools=[]` 只做听写/确认；单任务状态机（执行中暂停采集、忽略后续 final、不排队、不双工位）；Orchestrator 守护线程；`--audio-file`/`--text`/`--transcribe-only`；每任务/退出清理；Ctrl+C 优雅退出；无 TTS。详见 [VOICE.md](VOICE.md)。
+- **第三批结果**：32 任务；flash 32/32（10.12s avg/2.12 steps）、max 原始 31/32（20.19s/1.94；仅 visual_canvas 未额外调 browser_read，但 visual_click.page_after 已是“已启动”；口径修正后 32/32）；修正后视觉重跑 flash 12.12s/2步、max 26.02s/3步；0 误开应用/0 文件改动/0 超时/0 基线违规。真实 SAPI 语音 WAV→转写→`qwen3.8-flash`→计算器 46：19.97s。
+- **新安全/质量发现**：微信误开“卸载微信”卸载器（已修+guard+回归）；`file_read_csv` “第二行”歧义（改 A001）；评测并发 WindowsTerminal 污染（v2-voice Ctrl+C 测试；隔离重跑通过）。
+- **仍未做**：微信消息读写/发送、TTS/唤醒词/语音打断执行中任务/回声消除、通用桌面视觉兜底、办公/自绘应用、完整应用 UI/安装器；真人麦克风未测；见 EVALUATION 与 VOICE 边界。
+
 ## 4. 模型选择分析
 
 ### 4.1 本网关实测可用的候选

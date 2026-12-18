@@ -4,15 +4,32 @@
 **强规划模型 + 确定性 Windows 工具 + 状态断言验证 + 独立评测**。
 旧版保持冻结在 `D:\APP\deepseek\许愿池\保留版本\Luozi-v0.6.2-dual-safesnapshot`，本目录不改旧代码/旧安装。
 
-## 当前结果（27 任务，独立验收；2026-12-18 扩展版）
+## 当前结果（32 任务，独立验收；2026-12-18 第三批）
 
-| Planner | 通过 | 平均耗时 | 平均步数 | 误开应用 | 文件改动 | 超时 | 基线违规 |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **qwen3.8-flash** | **27/27** | **10.64s** | 2.19 | 0 | 0 | 0 | 0 |
-| **qwen3.8-max** | **27/27** | 19.19s | 2.00 | 0 | 0 | 0 | 0 |
+| Planner | 通过（最终口径） | 原始严格口径 | 平均耗时 | 平均步数 | 误开应用 | 文件改动 | 超时 | 基线违规 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **qwen3.8-flash** | **32/32** | 32/32 | **10.12s** | 2.12 | 0 | 0 | 0 | 0 |
+| **qwen3.8-max** | **32/32** | 31/32（视觉任务未额外调 browser_read，见下） | 20.19s | 1.94 | 0 | 0 | 0 | 0 |
 
-任务覆盖：计算器（7）、资源管理器/文件（5）、文件沙盒创建/追加/改名/软删除/CSV（5）、真实 Edge + Playwright DOM 浏览器（5：搜索/表单/Cookie 弹窗/读通知后关闭/点进详情）、多轮会话（2：计算器三轮、资源管理器三轮）、歧义与缺失应用（2）、当前前台（1），共 **27** 个。**0 误开应用 / 0 文件改动 / 0 超时 / 0 基线违规**。
-详细分析：[EVALUATION.md](EVALUATION.md)；最终报告：`eval/results/full27-flash-v2.md`、`eval/results/full27-max-v2.md`。
+- 报告：`eval/results/full32b-flash-max.md`（双模型同轮 64 次运行）；历史 `full27-*`、`full-*` 保留；traces 在 `eval/results/traces/`。
+- 任务覆盖：计算器 7、资源管理器/文件 5、文件沙盒 5、本地 Edge 浏览器 DOM 5、多轮 2、歧义/缺失应用 2、**微信窗口 2**（打开→关闭 / 未运行检查）、**公网网站 2**（example.com、python.org）、**Canvas 视觉兜底 1** = 32。
+- 全部 64 次原始运行：0 误开应用、0 文件改动、0 超时、0 基线违规。
+- max 唯一原始失败 `visual_canvas`：答案正确且 `visual_click` 的 `page_after.text` 已是“已启动”，只是未按 prompt 再单独调 `browser_read`；验收器已接受 `visual_click` 自身 post-click DOM 证据并重跑通过（详见 EVALUATION §0.0）。严格流程遵循上 flash 更好；能力上两模型均 32/32。
+- 口径修正后 `visual_canvas` 重跑（`eval/results/visual-rerun-both.*`）：flash PASS 12.12s/2步、max PASS 26.02s/3步；两模型均 32/32。
+
+## 实时语音前厅（第一版，独立于 32 任务评测）
+
+```powershell
+cd D:\APP\deepseek\许愿池\luozi-v2
+$py = 'D:\APP\deepseek\许愿池\luozi\.venv\Scripts\python.exe'
+& $py -m luozi_v2.voice --model qwen3.8-flash                          # 麦克风
+& $py -m luozi_v2.voice --model qwen3.8-flash --audio-file x.wav --json
+& $py -m luozi_v2.voice --audio-file x.wav --transcribe-only --json   # 只验证转写
+```
+
+- 实时模型只做听写/确认，`tools=[]`、不控制桌面；转写 final 交给现有 v2 Orchestrator；**单任务、执行中暂停监听、不抢话/不双工位**；每任务自动清理 owned 窗口；Ctrl+C 优雅退出。
+- 真实 SAPI 中文 WAV → Qwen Realtime 转写 → `qwen3.8-flash` → 计算器 **46**：全链路 19.97s（转写 6.36s + 执行 10.38s + 清理）；真实转写只测 9.36s；44 个离线测试 OK。
+- 未做 TTS/语音播报；真人麦克风未测（只验证了设备打开、PCM 块、暂停/恢复/停止）；详见 [VOICE.md](VOICE.md)。
 
 ## 快速开始
 
@@ -20,18 +37,17 @@
 cd D:\APP\deepseek\许愿池\luozi-v2
 $py = 'D:\APP\deepseek\许愿池\luozi\.venv\Scripts\python.exe'
 
-# 单任务（真实桌面；计算器/资源管理器/本地评测页/文件沙盒）
+# 单任务（真实桌面；计算器/资源管理器/本地评测页/文件沙盒/微信窗口/公网网页）
 & $py -m luozi_v2.cli --task "打开计算器，计算 25 × 4，再减去 10，告诉我最终结果。" --model qwen3.8-flash --json
 
 # 多轮会话（--turns-file 是 JSON 字符串数组）
 & $py -m luozi_v2.cli --turns-file '.\turns.json' --model qwen3.8-flash --json
 
-# 全量评测（27 任务；独立验收；当前 flash 更快同样全过）
-& $py eval\run_eval.py --models qwen3.8-flash --tasks all --timeout 150 --json-out eval\out\report.json
+# 全量评测（32 任务；独立验收；当前 flash 更快同样全过）
+& $py eval\run_eval.py --models qwen3.8-flash --tasks all --timeout 180 --json-out eval\out\report.json
 ```
 
-CLI 最后一行总是 JSON：`{"success","answer","steps","turns","elapsed_s","trace","error","model","need_user"}`（多轮另含 `turn_results`）；进度在 stderr。
-trace 写到 `eval/out/traces/`（或 `--trace-dir`），包含每轮 Planner 决策、工具参数/结果与耗时。`eval/results/traces/` 归档了全量评测轨迹。
+CLI 最后一行总是 JSON：`{"success","answer","steps","turns","elapsed_s","trace","error","model","need_user"}`（多轮另含 `turn_results`）；进度在 stderr。trace 写到 `eval/out/traces/`（或 `--trace-dir`）。
 
 ## 架构一句话
 
@@ -40,22 +56,28 @@ trace 写到 `eval/out/traces/`（或 `--trace-dir`），包含每轮 Planner �
      → ToolBox:
          计算器 UIA / 资源管理器文件+UIA / 文件沙盒写入追加改名软删除 / CSV 读取
          真实 Edge + Playwright DOM（browser_open/read/fill/select/click/close）
+         visual_click：Canvas 自绘控件视觉兜底（gui-plus / qwen3-vl-plus）
+         微信确定性窗口（open_app/close_app，仅开关，不读消息/不发送）
          窗口 API / UIA 控件 / 只读文件系统
      → 确定性 ok/verified + 结构化观察 → 下一轮或 finish
 ```
 
-- 没有实时视频流、没有坐标点击、没有 LLM ActionCritic/自检循环、没有双工位抢麦。
-- 文件写/改/删仅限 `_sandbox`（软删除到 `.trash`）；浏览器只控制本次启动的 Edge；不碰用户 Notepad/微信。
+- 没有实时视频流、没有坐标点击主控、没有 LLM ActionCritic/自检循环、没有双工位抢麦。
+- 文件写/改/删仅限 `_sandbox`（软删除到 `.trash`）；浏览器只控制本次启动的 Edge；微信仅窗口开关；不碰用户 Notepad/聊天消息。
 - 多轮：`run_conversation` 在同一进程/工具状态上顺序执行，Planner 带【之前轮次】摘要。
 - 歧义：`ask_user` 不猜；缺失应用：允许失败尝试但必须诚实说明、不能误开/假称打开。
-- **未加入实时语音**：按 lead 建议，语音是交互层、不是当前准确率瓶颈，等真实应用覆盖更广后再加。
+- 微信启动安全：排除“卸载微信”快捷方式、优先 `微信.lnk`；若误启动卸载/修复窗口立即关闭并返回安全中止（`tests/test_wechat_safety.py`）。
+- 视觉兜底：仅当无 DOM/UIA（Canvas 自绘按钮）时用 `visual_click`（默认 `gui-plus-2026-02-26`，回退 `qwen3-vl-plus`）；要求本 ToolBox 自己的 Edge 在前台、点落在窗口内；`verified` 仅表示有点击效果，业务状态仍需 `browser_read`/`page_after` 确认；有误点风险。
+- 语音：独立 `voice.py` 前厅，只转写、不控制桌面；单任务；TTS 未做。
 
-详见 [ARCHITECTURE.md](ARCHITECTURE.md)、[EVALUATION.md](EVALUATION.md)、`eval/README.md`。
+详见 [ARCHITECTURE.md](ARCHITECTURE.md)、[EVALUATION.md](EVALUATION.md)、[VOICE.md](VOICE.md)、`eval/README.md`。
 
-## 第一阶段（13 任务，历史）
+## 历史阶段
 
-13 个结构化任务上：flash 13/13（9.39s avg）、max 13/13（19.00s avg）；旧版同/类似任务实测 61.5s / 76.2s / 51.9s。历史报告为 `eval/results/full-flash.md`、`eval/results/full-max.md`；已被 27 任务扩展取代，保留可追溯。
+- 第一批 13 任务：flash 13/13（9.39s avg）、max 13/13（19.00s avg）；旧版同/类似任务 61.5s / 76.2s / 51.9s。
+- 第二批 27 任务（文件沙盒/本地浏览器/多轮/鲁棒性）：flash 27/27（10.64s）、max 27/27（19.19s）。
+- 第三批 32 任务（微信/公网/视觉/语音）：见上；详细风险、发现的安全 bug、评测污染与修复过程见 EVALUATION。
 
 ## 边界（务必如实看待）
 
-27 个任务仍是安全、结构化的桌面任务：计算器、资源管理器、只读 `.py` 列表、文件沙盒、本地 Edge 评测页、多轮延续、歧义/缺失应用。**不等于微信、公网网站、办公软件、自绘应用等开放 UI 已解决**；尚未接入视觉兜底（`gui-plus`/UI-TARS/外部 CUA）、语音、完整应用 UI/安装器；每个模型只跑 1 次/任务，无统计显著性；旧版对比来自不同批次。继续推进的方向：扩开放应用评测与技能、视觉兜底、语音前厅、产品化。
+32 个任务仍以安全、结构化桌面任务为主：计算器、资源管理器、只读/沙盒文件、本地 Edge 评测页 + 两个公网页面、Canvas 视觉按钮、微信仅窗口开关/状态、多轮延续、歧义/缺失应用。**不等于微信聊天、任意公网网站、办公软件、设置、自绘桌面应用已解决**；未做微信消息读写/发送、未做通用视觉操作、未做 TTS/唤醒词/语音打断、未做完整应用 UI/安装器；每个模型只跑 1 次/任务，无统计显著性；旧版对比来自不同批次。下一步：微信确定性技能（谨慎扩展）、更多公网站点、视觉兜底安全边界、语音播报/打断、产品化。

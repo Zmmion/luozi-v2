@@ -43,7 +43,7 @@ V2_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_FIXTURES_ROOT = V2_ROOT / "eval" / "web"
 DEFAULT_PROFILE_DIR = V2_ROOT / "_work" / "browser_profile"
 DEFAULT_EDGE_PATH = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-KNOWN_FIXTURES = ("index", "profile", "modal", "notice", "product")
+KNOWN_FIXTURES = ("index", "profile", "modal", "notice", "product", "canvas")
 BROWSER_TEXT_LIMIT = 1800
 OBSERVE_BROWSER_TEXT_LIMIT = 1200
 TOOL_NAMES: tuple[str, ...] = (
@@ -134,7 +134,7 @@ def resolve_fixture(name: Any, fixtures_root: Any = None) -> Path:
     """Resolve a fixture name (``index`` / ``index.html``) to a file under eval/web."""
 
     if not isinstance(name, str) or not name.strip():
-        raise BrowserArgError("fixture 必须是非空字符串，如 index / profile / modal / notice / product")
+        raise BrowserArgError("fixture 必须是非空字符串，如 index / profile / modal / notice / product / canvas")
     raw = name.strip()
     stem = raw[:-5] if raw.casefold().endswith(".html") else raw
     if not re.fullmatch(r"[A-Za-z0-9_\-]+", stem):
@@ -168,7 +168,7 @@ def validate_url(url: Any) -> str:
         raise BrowserArgError("url 含非法控制字符")
     parsed = urlparse(text)
     if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
-        raise BrowserArgError("url 只支持 http:// 或 https:// 的外部网址；本地评测页请用 fixture 参数（index/profile/modal/notice/product）")
+        raise BrowserArgError("url 只支持 http:// 或 https:// 的外部网址；本地评测页请用 fixture 参数（index/profile/modal/notice/product/canvas）")
     return text
 
 

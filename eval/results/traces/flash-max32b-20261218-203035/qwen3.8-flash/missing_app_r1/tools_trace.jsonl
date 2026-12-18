@@ -1,0 +1,1 @@
+{"ts": "2026-12-18T20:36:18.399", "tool": "open_app", "args": {"app": "ZzzNotExist"}, "ok": false, "verified": false, "summary": "参数错误：不支持的应用：'ZzzNotExist'；只支持 计算器（calculator/calc）、文件资源管理器（explorer）、微信（WeChat/Weixin）", "error": "不支持的应用：'ZzzNotExist'；只支持 计算器（calculator/calc）、文件资源管理器（explorer）、微信（WeChat/Weixin）", "elapsed_ms": 0}

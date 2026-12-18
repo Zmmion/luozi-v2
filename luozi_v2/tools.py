@@ -50,6 +50,7 @@ from typing import Any, Iterable, Sequence
 
 from . import _winhelp as W
 from .browser_tools import BrowserTools
+from .visual_tools import VisualTools
 
 DEFAULT_MAX_CHARS = 3000
 MAX_MAX_CHARS = 20000
@@ -83,6 +84,7 @@ TOOL_NAMES: tuple[str, ...] = (
     "browser_select",
     "browser_click",
     "browser_close",
+    "visual_click",
     "read_window",
     "press_keys",
     "type_text",
@@ -110,6 +112,7 @@ _TOOL_HANDLERS: dict[str, str] = {
     "browser_select": "_tool_browser_select",
     "browser_click": "_tool_browser_click",
     "browser_close": "_tool_browser_close",
+    "visual_click": "_tool_visual_click",
     "read_window": "_tool_read_window",
     "press_keys": "_tool_press_keys",
     "type_text": "_tool_type_text",
@@ -767,6 +770,12 @@ def _write_exact_text(path: Path, text: str) -> None:
         handle.write(text)
 
 
+def _looks_like_uninstaller(title: Any) -> bool:
+    """True for uninstall/repair dialogs; NEVER treat these as the target app."""
+    folded = str(title or "").casefold()
+    return any(token in folded for token in ("卸载", "uninstall", "修复安装", "repair install", "repair uninstall"))
+
+
 def _resolve_wechat_launch() -> tuple[str, str] | None:
     """Locate a WeChat executable or Start Menu shortcut (``("exe"|"lnk", path)``)."""
 
@@ -798,6 +807,7 @@ def _resolve_wechat_launch() -> tuple[str, str] | None:
         os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs"),
         os.path.join(os.environ.get("ProgramData", ""), r"Microsoft\Windows\Start Menu\Programs"),
     ]
+    candidates: list[tuple[int, str]] = []
     for base in menu_roots:
         if not base or not os.path.isdir(base):
             continue
@@ -806,8 +816,17 @@ def _resolve_wechat_launch() -> tuple[str, str] | None:
                 if not filename.casefold().endswith(".lnk"):
                     continue
                 folded = filename.casefold()
+                # Never launch an uninstaller/repair shortcut: "卸载微信.lnk"
+                # contains "微信" and previously got picked as the app.
+                if _looks_like_uninstaller(filename):
+                    continue
                 if any(token in folded for token in ("微信", "wechat", "weixin")):
-                    return ("lnk", os.path.join(dirpath, filename))
+                    stem = os.path.splitext(filename)[0].strip().casefold()
+                    score = 0 if stem in {"微信", "wechat", "weixin", "微信电脑版", "wechatpc"} else 1
+                    candidates.append((score, os.path.join(dirpath, filename)))
+    if candidates:
+        candidates.sort(key=lambda item: item[0])
+        return ("lnk", candidates[0][1])
     return None
 
 
@@ -818,6 +837,8 @@ def _app_matches(key: str, window: dict, process_name: str = "") -> bool:
     folded = title.casefold()
     class_name = str(window.get("class_name") or "")
     pname = (process_name or "").casefold()
+    if _looks_like_uninstaller(title):
+        return False
     if key == "calculator":
         if pname in ("calculatorapp.exe", "calculator.exe", "calc.exe"):
             return True
@@ -935,6 +956,7 @@ class ToolBox:
         self._owned_apps: dict[int, str] = {}
         self._sandbox_root: Path = _resolve_sandbox_root(sandbox_root)
         self._browser = BrowserTools()
+        self._visual = VisualTools(browser=self._browser)
         self._lock = threading.RLock()
         self._trace_lock = threading.Lock()
         _register_atexit(self)
@@ -1327,6 +1349,29 @@ class ToolBox:
             }
         fresh = W.window_info(hwnd)
         window = {"hwnd": hwnd, "title": str(fresh.get("title") or "")}
+        if _looks_like_uninstaller(window["title"]):
+            # Safety guard: a wrong shortcut (e.g. "卸载微信") must never be
+            # reported as a successful app launch, and must not stay open.
+            try:
+                W.post_close(hwnd)
+                time.sleep(0.35)
+                if W.is_window(hwnd) and W.is_window_visible(hwnd):
+                    try:
+                        W.uia_close_window(hwnd, timeout=2.0)
+                    except Exception:
+                        pass
+                self.owned_hwnds.discard(hwnd)
+                self._owned_apps.pop(hwnd, None)
+            except Exception:
+                pass
+            message = f"误启动了卸载/修复程序窗口「{window['title']}」，已立即关闭并拒绝视为打开{label}。"
+            return {
+                "ok": False,
+                "verified": False,
+                "summary": message,
+                "data": {"app": key, "window": window, "already_running": False, "safety_abort": "uninstaller_window"},
+                "error": message,
+            }
         data = {"app": key, "window": window, "already_running": False, "foreground": bool(focus_ok)}
         if focus_ok:
             summary = f"已启动{label}并验证前台窗口「{window['title']}」（hwnd={hwnd}）"
@@ -2272,6 +2317,12 @@ class ToolBox:
 
     def _tool_browser_close(self, args: dict) -> dict:
         return self._browser.execute("browser_close", args)
+
+    # -------------------------------------------------- tool: visual fallback
+
+    def _tool_visual_click(self, args: dict) -> dict:
+        """Vision fallback: screenshot -> vision model -> real click (Canvas-only use)."""
+        return self._visual.execute(args)
 
     # --------------------------------------------------------- tool: input
 

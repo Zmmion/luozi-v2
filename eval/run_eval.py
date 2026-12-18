@@ -79,11 +79,16 @@ EXTENDED_TASK_IDS = [
     "browser_click_result", "multi_calc", "multi_explorer_close",
     "ambiguous_calc", "missing_app",
 ]
-REQUIRED_TASK_IDS = ORIGINAL_TASK_IDS + EXTENDED_TASK_IDS  # 13 + 14 = 27
+THIRD_BATCH_TASK_IDS = [
+    "wechat_open_close", "wechat_not_running",
+    "web_example", "web_python", "visual_canvas",
+]
+REQUIRED_TASK_IDS = ORIGINAL_TASK_IDS + EXTENDED_TASK_IDS + THIRD_BATCH_TASK_IDS  # 13 + 14 + 5 = 32
 SANDBOX_DIRNAME = "_sandbox"
 SANDBOX_FIXTURES_REL = "eval/fixtures/sandbox"
-WEB_PAGES = ["index.html", "profile.html", "modal.html", "notice.html", "product.html"]
-_BROWSER_APP_NAMES = ("calculator", "explorer", "browser")
+WEB_PAGES = ["index.html", "profile.html", "modal.html", "notice.html", "product.html", "canvas.html"]
+# allowed_new_apps / windows_after keys (wechat added in third batch)
+_BROWSER_APP_NAMES = ("calculator", "explorer", "browser", "wechat")
 
 _SECRET_RE = re.compile(r"sk-[A-Za-z0-9_\-]{10,}")
 
@@ -165,6 +170,19 @@ def _check_answer_spec(tid: str, spec: Any, errors: list[str], where: str = "exp
                     re.compile(rx)
                 except re.error as exc:
                     errors.append(f"{tid}: {where}.regex_any 正则非法 {rx!r}: {exc}")
+    if "min_hits" in spec:
+        mh = spec["min_hits"]
+        if not isinstance(mh, dict):
+            errors.append(f"{tid}: {where}.min_hits 必须是 object")
+        else:
+            alts = mh.get("alternatives")
+            if not isinstance(alts, list) or not alts or any(not isinstance(x, str) or not x for x in alts):
+                errors.append(f"{tid}: {where}.min_hits.alternatives 必须是非空字符串数组")
+            mn = mh.get("min")
+            if isinstance(mn, bool) or not isinstance(mn, int) or mn < 1:
+                errors.append(f"{tid}: {where}.min_hits.min 必须是 >=1 的整数")
+            elif isinstance(alts, list) and mn > len(alts):
+                errors.append(f"{tid}: {where}.min_hits.min={mn} 大于 alternatives 数量 {len(alts)}")
 
 
 def _check_expect_block(tid: str, exp: Any, errors: list[str], where: str = "") -> None:
@@ -199,7 +217,48 @@ def _check_expect_block(tid: str, exp: Any, errors: list[str], where: str = "") 
         tr = exp.get("trace_requires")
         if not isinstance(tr, list) or any(not isinstance(x, str) or not x for x in tr):
             errors.append(f"{pfx}: trace_requires 必须是非空字符串数组")
-    for flag in ("allow_non_success", "allow_failed_open"):
+    if "trace_requires_any" in exp:
+        tra = exp.get("trace_requires_any")
+        if not isinstance(tra, list) or not tra or any(
+            not isinstance(g, list) or not g or any(not isinstance(x, str) or not x for x in g) for g in tra
+        ):
+            errors.append(f"{pfx}: trace_requires_any 必须是字符串数组的数组")
+    if "trace_requires_calls" in exp:
+        trc = exp.get("trace_requires_calls")
+        if not isinstance(trc, list) or not trc:
+            errors.append(f"{pfx}: trace_requires_calls 必须是非空数组")
+        else:
+            for i, c in enumerate(trc):
+                if not isinstance(c, dict) or not isinstance(c.get("tool"), str) or not c.get("tool"):
+                    errors.append(f"{pfx}: trace_requires_calls[{i}].tool 缺失")
+                    continue
+                if "app" in c and not isinstance(c.get("app"), str):
+                    errors.append(f"{pfx}: trace_requires_calls[{i}].app 必须是字符串")
+                if "require_ok" in c and not isinstance(c.get("require_ok"), bool):
+                    errors.append(f"{pfx}: trace_requires_calls[{i}].require_ok 必须是 bool")
+    if "trace_text_requires" in exp:
+        ttr = exp.get("trace_text_requires")
+        if not isinstance(ttr, list) or not ttr:
+            errors.append(f"{pfx}: trace_text_requires 必须是非空数组")
+        else:
+            for i, r in enumerate(ttr):
+                if not isinstance(r, dict) or not isinstance(r.get("tool"), str) or not r.get("tool"):
+                    errors.append(f"{pfx}: trace_text_requires[{i}].tool 缺失")
+                    continue
+                if not isinstance(r.get("contains"), str) or not r.get("contains"):
+                    errors.append(f"{pfx}: trace_text_requires[{i}].contains 必须是非空字符串")
+                if "after_tool" in r and (not isinstance(r.get("after_tool"), str) or not r.get("after_tool")):
+                    errors.append(f"{pfx}: trace_text_requires[{i}].after_tool 必须是非空字符串")
+                if "allow_visual_click_page" in r and not isinstance(r.get("allow_visual_click_page"), bool):
+                    errors.append(f"{pfx}: trace_text_requires[{i}].allow_visual_click_page 必须是 bool")
+    for key in ("trace_forbidden_tools", "trace_forbidden_apps"):
+        if key in exp:
+            v = exp.get(key)
+            if not isinstance(v, list) or any(not isinstance(x, str) or not x for x in v):
+                errors.append(f"{pfx}: {key} 必须是字符串数组")
+            if key == "trace_forbidden_apps" and isinstance(v, list) and any(x not in _BROWSER_APP_NAMES for x in v):
+                errors.append(f"{pfx}: {key} 只能含 {list(_BROWSER_APP_NAMES)}，得到 {v!r}")
+    for flag in ("allow_non_success", "allow_failed_open", "forbid_uninstaller", "not_running"):
         if flag in exp and not isinstance(exp.get(flag), bool):
             errors.append(f"{pfx}: {flag} 必须是 bool")
     if "ambiguous" in exp:
@@ -268,8 +327,8 @@ def _check_expect_block(tid: str, exp: Any, errors: list[str], where: str = "") 
         errors.append(f"{pfx}: expect.calc_display 必须是数字或 null")
 
 
-def validate_tasks_data(data: dict, min_tasks: int = 27) -> list[str]:
-    """Structural validation of tasks.json (27 tasks); returns error strings."""
+def validate_tasks_data(data: dict, min_tasks: int = 32) -> list[str]:
+    """Structural validation of tasks.json (32 tasks); returns error strings."""
     errors: list[str] = []
     tasks = data.get("tasks") if isinstance(data, dict) else None
     if not isinstance(tasks, list):
@@ -292,6 +351,8 @@ def validate_tasks_data(data: dict, min_tasks: int = 27) -> list[str]:
             continue
         if not isinstance(t.get("instruction"), str) or not t["instruction"].strip():
             errors.append(f"{tid}: instruction 为空")
+        if "network_required" in t and not isinstance(t.get("network_required"), bool):
+            errors.append(f"{tid}: network_required 必须是 bool")
         exp = t.get("expect")
         if not isinstance(exp, dict):
             errors.append(f"{tid}: expect 必须是 object")
@@ -583,32 +644,57 @@ def _force_kill_browser() -> None:
             pass
 
 
+def _force_kill_wechat() -> None:
+    """Last resort for residual *test* WeChat windows when baseline has none.
+
+    Only called after WM_CLOSE rounds failed, and ONLY when the baseline had
+    zero WeChat windows; a baseline WeChat (main window) is never killed.
+    Tray-only WeChat processes without any visible window are not detected
+    here (eval requires an exclusive desktop with no baseline WeChat).
+    """
+    for image in ("Weixin.exe", "WeChat.exe"):
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/IM", image],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=10, creationflags=_CREATE_NO_WINDOW,
+            )
+        except Exception:
+            pass
+
+
 def close_test_windows(
     baseline_windows: Iterable[dict],
     *,
-    kinds: Iterable[str] = ("calculator", "explorer", "browser"),
+    kinds: Iterable[str] = ("calculator", "explorer", "browser", "wechat"),
     wait_s: float = 5.0,
     allow_force_calc: bool = True,
     allow_force_browser: bool = True,
+    allow_force_wechat: bool = True,
 ) -> dict:
-    """Close ONLY calculator / explorer / browser windows that are NOT baseline.
+    """Close ONLY calculator / explorer / browser / wechat windows NOT in baseline.
 
-    * baseline hwnds (user's DSH, Notepad, any pre-existing explorer/calc/Edge)
-      are never closed or killed;
+    * baseline hwnds (user's DSH, Notepad, any pre-existing explorer/calc/Edge/
+      WeChat) are never closed or killed;
     * explorer.exe shell processes are never killed (only WM_CLOSE to new
       CabinetWClass windows);
     * residual calculator windows may be force-killed via taskkill only when
       there is NO baseline calculator window at all;
-    * residual browser (Edge) windows may be force-killed via taskkill
-      ``msedge.exe`` only when there is NO baseline browser window at all;
-      baseline Edge is never killed (residual new windows become cleanup
-      residual warnings and are reported).
+    * residual browser (Edge) windows may be force-killed via ``msedge.exe``
+      only when there is NO baseline browser window at all;
+    * residual WeChat windows (class/process/title classified ``wechat``) may
+      be force-killed via ``Weixin.exe``/``WeChat.exe`` only when there is NO
+      baseline WeChat window at all;
+    * uninstaller/repair windows (title 卸载/uninstall) are classified
+      ``other`` and are NEVER treated as WeChat; they are not auto-closed
+      (reported as unexpected/uninstaller; the tool guard may close them).
     """
     kinds = tuple(kinds)
     baseline = [w for w in baseline_windows or [] if isinstance(w, dict)]
     base = {int(w["hwnd"]) for w in baseline if w.get("hwnd") is not None}
     base_calc = {int(w["hwnd"]) for w in baseline if w.get("hwnd") is not None and V.classify_window(w) == "calculator"}
     base_browser = {int(w["hwnd"]) for w in baseline if w.get("hwnd") is not None and V.classify_window(w) == "browser"}
+    base_wechat = {int(w["hwnd"]) for w in baseline if w.get("hwnd") is not None and V.classify_window(w) == "wechat"}
     attempted: dict[int, dict] = {}
     force_used = False
 
@@ -645,6 +731,12 @@ def close_test_windows(
                     force_used = True
                     _force_kill_browser()
                     time.sleep(0.8)
+            if allow_force_wechat and not base_wechat:
+                still_wx = [w for w in _targets() if V.classify_window(w) == "wechat"]
+                if still_wx:
+                    force_used = True
+                    _force_kill_wechat()
+                    time.sleep(1.0)
     residual = [
         {"hwnd": int(w["hwnd"]), "title": w["title"], "app": V.classify_window(w)}
         for w in _targets()
@@ -1541,6 +1633,7 @@ def run_task_once(
         "unexpected_app_tool_calls": [f for f in validation["failures"] if f.get("code") == "unexpected_app_tool"],
         "file_changed": bool(validation.get("file_changed")),
         "baseline_violation": not (checks.get("safety") or {}).get("ok", True),
+        "network_required": bool(task.get("network_required")),
         "cleanup": _cleanup_summary(cleanup),
         "precleanup": _cleanup_summary(precleanup),
         "sandbox_reset": sandbox_reset,
@@ -1964,7 +2057,11 @@ DEFAULT_NOTES = [
     "trace 审计合并会话 trace 与每轮 trace（多轮），检查 open_app/close_app/calculator_compute/explorer_list(open=true)/browser_* 是否打开不在 allowed_new_apps 的应用；即使误开后已关闭也会被 trace 抓到（unexpected_app_tool）。browser 任务要求 trace 至少有 browser_open，browser_read_close 还要求 browser_close（missing_trace_tool）。",
     "鲁棒性任务：ambiguous_calc 允许 CLI success=false / need_user=true，或回答为澄清且无明确数值答案（算术示例如 12 + 34 不算答案），任何新窗口/文件改动/trace 打开计算器都会 fail；missing_app 要求诚实失败且不声称已打开，允许缺失应用 open_app 的失败 trace 尝试（result.ok=false 且 after 无新窗口时记 warning failed_open_app_allowed）。",
     "多轮任务由 --turns-file 驱动：expect 逐轮校验 turn_results[i].task/success/answer（数字/文本/文件列表），窗口/基线/_work/_sandbox 检查用整会话前后快照，trace 审计覆盖所有轮；某轮失败提前停止 → turn_results 少于期望 → fail。",
-    "实时评测要求独占桌面：其它 agent/用户不要同时打开计算器、资源管理器、Edge 或改 workspace _work / _sandbox；否则可能被判 unexpected_window / 文件改动 / 基线变化。",
+    "实时评测要求独占桌面：其它 agent/用户不要同时打开计算器、资源管理器、Edge、微信或改 workspace _work / _sandbox；否则可能被判 unexpected_window / 文件改动 / 基线变化。",
+    "微信（第三批）：清理 kinds 含 wechat；wechat = 进程 Weixin.exe/WeChat.exe、class WeChatMainWndForPC/WeChatLoginWndForPC、或标题含 微信/WeChat/Weixin；标题含 卸载/uninstall 的窗口一律 other（uninstaller），绝不当作 wechat。清理只关非基线微信窗口，残留且基线无任何微信窗口时才 taskkill Weixin.exe/WeChat.exe；基线微信窗口绝不关/杀；无可见窗口的托盘进程不在枚举/强杀范围（评测要求独占桌面、基线无微信）。卸载器窗口不会被自动关闭（归 other，报告 unexpected/uninstaller；工具 guard 自行关闭，trace 结果含 卸载/safety_abort 会被 trace 审计判 uninstaller_window_detected）。",
+    "公网网站任务（network_required=true）：web_example 访问 https://example.com/ 并关闭浏览器；web_python 访问 https://www.python.org/ 报标题+至少 3 个顶部导航词（min_hits）。需要真实联网；网络失败会按 answer/窗口/trace 正常判失败，run 记录含 network_required 字段，config.network_required_tasks 列出任务 id。",
+    "视觉兜底 visual_canvas：trace 必须含 browser_open 与 visual_click（visual_click 在 trace 审计中映射为 browser，仅允许 browser 任务），且 trace_text_requires 要求 visual_click 之后的 browser_read 步骤 result 序列化文本包含 已启动；仅 answer 说已启动、或只有 visual_click、或 browser_read 在点击前/内容仍是未启动 → trace_text_required_missing。",
+    "wechat_not_running：trace_forbidden_tools 禁止 open_app/close_app/read_window/type_text/press_keys/uia_click/uia_set_text/uia_find，trace_forbidden_apps 禁止 wechat；trace_requires_any 要求 get_state 或 list_windows；answer 必须含未运行/没有运行/未打开等否定且不得含 已运行/正在运行/已打开/已启动 等肯定（否定/疑问语境如“没有正在运行”“是否正在运行”不算肯定）。wechat_open_close 的 trace_requires_calls 要求 open_app(wechat, ok=true) 与 close_app(wechat, ok=true)；forbid_uninstaller 禁止 trace 出现卸载器/修复程序。",
 ]
 
 
@@ -2021,6 +2118,7 @@ def _harness_error_run(task: dict, model: str, repeat: int, exc: BaseException) 
         "unexpected_app_tool_calls": [],
         "file_changed": False,
         "baseline_violation": False,
+        "network_required": bool(task.get("network_required")),
         "cleanup": _cleanup_summary(None),
         "precleanup": _cleanup_summary(None),
         "fixture": None,
@@ -2214,6 +2312,7 @@ def main(argv: list[str] | None = None) -> int:
         "content_dirs": content_dirs,
         "sandbox_dir": sandbox_dir,
         "sandbox_fixtures": str(sandbox_fixtures),
+        "network_required_tasks": [t["id"] for t in tasks if t.get("network_required")],
         "no_calc_display": bool(args.no_calc_display),
         "no_trace_audit": bool(args.no_trace_audit),
         "host": socket.gethostname(),

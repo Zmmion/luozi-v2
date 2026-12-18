@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Visual Canvas 评测</title>
+<style>body{margin:0;font-family:Segoe UI,Microsoft YaHei,sans-serif;background:#f8fafc;color:#0f172a}h1{font-size:26px;margin:22px 28px 8px;color:#1d4ed8}p{margin:6px 28px 12px;color:#475569}canvas{display:block;margin:10px 28px;border-radius:14px;box-shadow:0 8px 24px rgba(15,23,42,.18);background:#fff}#state{display:inline-block;margin:12px 28px;padding:8px 14px;border-radius:8px;background:#e2e8f0;font-weight:700;font-size:18px}#state.running{background:#dcfce7;color:#166534}</style></head>
+<body><h1>Visual Canvas 评测</h1><p>本页按钮绘制在 Canvas 内（无 DOM 按钮）；请用视觉定位点击。状态会显示在下方。</p>
+<canvas id="cv" width="760" height="300"></canvas><div id="state">未启动</div>
+<script>
+(function(){
+  var cv=document.getElementById('cv'), ctx=cv.getContext('2d'); var state=document.getElementById('state');
+  function draw(){
+    ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,cv.width,cv.height);
+    ctx.fillStyle='#eef2ff'; ctx.fillRect(0,0,cv.width,70);
+    ctx.fillStyle='#1e3a8a'; ctx.font='bold 24px Segoe UI, Microsoft YaHei, sans-serif'; ctx.fillText('Luozi v2 视觉兜底测试', 30, 45);
+    ctx.fillStyle='#64748b'; ctx.font='18px Segoe UI, Microsoft YaHei, sans-serif'; ctx.fillText('请点击下方蓝色“启动”按钮（不使用坐标猜测；视觉模型定位）', 30, 100);
+    // blue START button
+    ctx.fillStyle='#2563eb'; roundRect(150,150,230,86,16); ctx.fill();
+    ctx.fillStyle='#ffffff'; ctx.font='bold 32px Segoe UI, Microsoft YaHei, sans-serif'; ctx.fillText('启动', 235, 205);
+    // gray secondary button
+    ctx.fillStyle='#e2e8f0'; roundRect(430,150,210,86,16); ctx.fill();
+    ctx.fillStyle='#334155'; ctx.font='bold 28px Segoe UI, Microsoft YaHei, sans-serif'; ctx.fillText('重置', 495, 204);
+  }
+  function roundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+  function onClick(ev){
+    var rect=cv.getBoundingClientRect(); var sx=cv.width/rect.width, sy=cv.height/rect.height;
+    var x=(ev.clientX-rect.left)*sx, y=(ev.clientY-rect.top)*sy; var hit=null;
+    if(x>=150&&x<=380&&y>=150&&y<=236) hit='start';
+    else if(x>=430&&x<=640&&y>=150&&y<=236) hit='reset';
+    if(hit==='start'){ state.textContent='已启动'; state.className='running'; }
+    else if(hit==='reset'){ state.textContent='未启动'; state.className=''; }
+    else { state.textContent='未点中按钮'; state.className=''; }
+  }
+  cv.addEventListener('click', onClick); draw();
+})();
+</script></body></html>

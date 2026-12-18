@@ -1,0 +1,1392 @@
+{
+  "v2": true,
+  "task": "打开浏览器访问 https://www.python.org/，告诉我页面标题，并读出页面顶部导航里的三个栏目名称（例如 About、Downloads、Documentation 等）。",
+  "model": "qwen3.8-flash",
+  "planner_model": "qwen3.8-flash",
+  "started": "2026-12-18T20:37:04",
+  "elapsed_s": 12.97,
+  "success": true,
+  "answer": "页面标题：Welcome to Python.org\n\n页面顶部导航中的三个栏目名称示例：About、Downloads、Documentation",
+  "error": null,
+  "need_user": false,
+  "steps": 1,
+  "turns": 2,
+  "trace": [
+    {
+      "turn": 1,
+      "kind": "tool",
+      "thought": "需要打开浏览器访问指定外部网址以读取标题和导航栏目。",
+      "tool": "browser_open",
+      "args": {
+        "url": "https://www.python.org/"
+      },
+      "result": {
+        "ok": true,
+        "verified": true,
+        "summary": "已用 Edge 打开页面「Welcome to Python.org」（https://www.python.org/）；1 个输入框、0 个下拉框、1 个按钮、219 个链接",
+        "data": {
+          "title": "Welcome to Python.org",
+          "url": "https://www.python.org/",
+          "text": "Skip to content\nPython\nPSF\nDocs\nPyPI\nJobs\nCommunity\nDonate\n \nSearch This Site\n GO\nSocialize\nAbout\nDownloads\nDocumentation\nCommunity\nSuccess Stories\nNews\nEvents\n# Write Fibonacci series up to n\n>>> def fib(n):\n...     a, b = 0, 1\n...     while a < n:\n...         print(a, end=' ')\n...         a, b = b, a+b\n...     print()\n...\n>>> fib(1000)\n0 1 1 2 3 5 8 13 21 34 55 89 144 233 377 610 987\n\nFunctions Defined\n\nThe core of extensible programming is defining functions. Python allows mandatory and optional arguments, keyword arguments, and even arbitrary argument lists. More about defining functions\n\n1\n2\n3\n4\n5\n\nPython is a programming language that lets you work quickly and integrate systems more effectively. Learn More\n\n 🐍⚡Support Python for everyone by grabbing a 30% discount on PyCharm- ALL proceeds go to the Python Software Foundation!   GET 30% OFF PYCHARM\nGet Started\n\nWhether you're new to programming or an experienced developer, it's easy to learn and use Python.\n\nStart with our Beginner’s Guide\n\nDownload\n\nPython source code and installers are available for download for all versions!\n\nLatest: Python 3.15.3\n\nDocs\n\nDocumentation for Python's standard library, along with tutorials and guides, are available online.\n\ndocs.python.org\n\nJobs\n\nLooking for work or have a Python related position that you're trying to hire for? Our relaunched community-run job board is the place to go.\n\njobs.python.org\n\nLatest News\n\nMore news\n\n12-15\nPython 3.16.0 alpha 3 is now available\n12-14\nStable ABI for Free-Threaded Builds\n12-08\nPython 3.15.3 and 3.14.11 are out\n12-01\nPSF Grants Program Funding Round: May 1 - September 30, 2027\n12-01\nPython is for Everyone: Grab PyCharm Pro for 30% off!\nUpcoming Events\n\nMore\n\n12-19\nSciPy India 2026\n01-14\nPython Leiden User Group\n01-16\nDjango Girls Quelimane\n01",
+          "text_truncated": true,
+          "inputs": [
+            {
+              "id": "id-search-field",
+              "name": "q",
+              "type": "search",
+              "placeholder": "Search",
+              "value": "",
+              "selector": "#id-search-field"
+            }
+          ],
+          "selects": [],
+          "checkboxes": [],
+          "buttons": [
+            {
+              "id": "submit",
+              "text": "GO",
+              "selector": "#submit"
+            }
+          ],
+          "links": [
+            {
+              "id": "",
+              "text": "Skip to content",
+              "href": "#content",
+              "selector": "#top > nav:nth-of-type(1) > div:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "close-python-network",
+              "text": "▼ Close",
+              "href": "#python-network",
+              "selector": "#close-python-network"
+            },
+            {
+              "id": "",
+              "text": "Python",
+              "href": "/",
+              "selector": "#top > nav:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PSF",
+              "href": "https://www.python.org/psf/",
+              "selector": "#top > nav:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Docs",
+              "href": "https://docs.python.org",
+              "selector": "#top > nav:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PyPI",
+              "href": "https://pypi.org/",
+              "selector": "#top > nav:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Jobs",
+              "href": "/jobs/",
+              "selector": "#top > nav:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Community",
+              "href": "/community/",
+              "selector": "#top > nav:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(6) > a:nth-of-type(1)"
+            },
+            {
+              "id": "python-network",
+              "text": "▲ The Python Network",
+              "href": "#top",
+              "selector": "#python-network"
+            },
+            {
+              "id": "",
+              "text": "",
+              "href": "/",
+              "selector": "#touchnav-wrapper > header:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Donate",
+              "href": "https://donate.python.org/",
+              "selector": "#touchnav-wrapper > header:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "site-map-link",
+              "text": "≡ Menu",
+              "href": "#site-map",
+              "selector": "#site-map-link"
+            },
+            {
+              "id": "",
+              "text": "A A",
+              "href": "#",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Smaller",
+              "href": "javascript:;",
+              "selector": "div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Larger",
+              "href": "javascript:;",
+              "selector": "div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Reset",
+              "href": "javascript:;",
+              "selector": "div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Socialize",
+              "href": "#",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "LinkedIn",
+              "href": "https://www.linkedin.com/company/python-software-foundation/",
+              "selector": "div:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Mastodon",
+              "href": "https://fosstodon.org/@ThePSF",
+              "selector": "div:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Chat on IRC",
+              "href": "/community/irc/",
+              "selector": "div:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Twitter",
+              "href": "https://twitter.com/ThePSF",
+              "selector": "div:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Sign In",
+              "href": "/accounts/login/",
+              "selector": "div:nth-of-type(1) > span:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Sign Up / Register",
+              "href": "/accounts/signup/",
+              "selector": "div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Sign In",
+              "href": "/accounts/login/",
+              "selector": "div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "About",
+              "href": "/about/",
+              "selector": "#about > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Applications",
+              "href": "/about/apps/",
+              "selector": "#about > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Quotes",
+              "href": "/about/quotes/",
+              "selector": "#about > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Getting Started",
+              "href": "/about/gettingstarted/",
+              "selector": "#about > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Help",
+              "href": "/about/help/",
+              "selector": "#about > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Downloads",
+              "href": "/downloads/",
+              "selector": "#downloads > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "All releases",
+              "href": "/downloads/",
+              "selector": "#downloads > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Source code",
+              "href": "/downloads/source/",
+              "selector": "#downloads > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Windows",
+              "href": "/downloads/windows/",
+              "selector": "#downloads > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "macOS",
+              "href": "/downloads/macos/",
+              "selector": "#downloads > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Android",
+              "href": "/downloads/android/",
+              "selector": "#downloads > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "iOS",
+              "href": "/downloads/ios/",
+              "selector": "#downloads > ul:nth-of-type(1) > li:nth-of-type(6) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Other Platforms",
+              "href": "/download/other/",
+              "selector": "#downloads > ul:nth-of-type(1) > li:nth-of-type(7) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "License",
+              "href": "https://docs.python.org/3/license.html",
+              "selector": "#downloads > ul:nth-of-type(1) > li:nth-of-type(8) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Alternative Implementations",
+              "href": "/download/alternatives",
+              "selector": "#downloads > ul:nth-of-type(1) > li:nth-of-type(9) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Documentation",
+              "href": "/doc/",
+              "selector": "#documentation > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Docs",
+              "href": "/doc/",
+              "selector": "#documentation > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Audio/Visual Talks",
+              "href": "/doc/av",
+              "selector": "#documentation > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Beginner's Guide",
+              "href": "https://wiki.python.org/python/getting-started/BeginnersGuide.html",
+              "selector": "#documentation > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "FAQ",
+              "href": "https://docs.python.org/3/faq/",
+              "selector": "#documentation > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Non-English Docs",
+              "href": "https://translations.python.org/",
+              "selector": "#documentation > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PEP Index",
+              "href": "https://peps.python.org",
+              "selector": "#documentation > ul:nth-of-type(1) > li:nth-of-type(6) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Books",
+              "href": "https://wiki.python.org/moin/PythonBooks",
+              "selector": "#documentation > ul:nth-of-type(1) > li:nth-of-type(7) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Essays",
+              "href": "/doc/essays/",
+              "selector": "#documentation > ul:nth-of-type(1) > li:nth-of-type(8) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Community",
+              "href": "/community/",
+              "selector": "#community > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Diversity",
+              "href": "/community/diversity/",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Mailing Lists",
+              "href": "/community/lists/",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "IRC",
+              "href": "/community/irc/",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Forums",
+              "href": "/community/forums/",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PSF Annual Impact Report",
+              "href": "/psf/annual-report/2024/",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Conferences",
+              "href": "/community/workshops/",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(6) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Special Interest Groups",
+              "href": "/community/sigs/",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(7) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Logo",
+              "href": "/community/logos/",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(8) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Wiki",
+              "href": "https://wiki.python.org/moin/",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(9) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Code of Conduct",
+              "href": "/psf/conduct/",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(10) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Community Awards",
+              "href": "/community/awards",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(11) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Get Involved",
+              "href": "/psf/get-involved/",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(12) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Shared Stories",
+              "href": "/psf/community-stories/",
+              "selector": "#community > ul:nth-of-type(1) > li:nth-of-type(13) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Success Stories",
+              "href": "/success-stories/",
+              "selector": "#success-stories > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Arts",
+              "href": "/success-stories/category/arts/",
+              "selector": "#success-stories > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Business",
+              "href": "/success-stories/category/business/",
+              "selector": "#success-stories > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Education",
+              "href": "/success-stories/category/education/",
+              "selector": "#success-stories > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Engineering",
+              "href": "/success-stories/category/engineering/",
+              "selector": "#success-stories > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Government",
+              "href": "/success-stories/category/government/",
+              "selector": "#success-stories > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Scientific",
+              "href": "/success-stories/category/scientific/",
+              "selector": "#success-stories > ul:nth-of-type(1) > li:nth-of-type(6) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Software Development",
+              "href": "/success-stories/category/software-development/",
+              "selector": "#success-stories > ul:nth-of-type(1) > li:nth-of-type(7) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "News",
+              "href": "/blogs/",
+              "selector": "#news > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python News",
+              "href": "/blogs/",
+              "selector": "#news > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PSF Newsletter",
+              "href": "/psf/newsletter/",
+              "selector": "#news > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PSF News",
+              "href": "https://pyfound.blogspot.com",
+              "selector": "#news > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PyCon US News",
+              "href": "https://pycon.blogspot.com/",
+              "selector": "#news > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Insider",
+              "href": "https://blog.python.org",
+              "selector": "#news > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "News from the Community",
+              "href": "https://planetpython.org/",
+              "selector": "#news > ul:nth-of-type(1) > li:nth-of-type(6) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Events",
+              "href": "/events/",
+              "selector": "#events > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Events",
+              "href": "/events/python-events/",
+              "selector": "#events > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "User Group Events",
+              "href": "/events/python-user-group/",
+              "selector": "#events > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Events Archive",
+              "href": "/events/python-events/past/",
+              "selector": "#events > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "User Group Events Archive",
+              "href": "/events/python-user-group/past/",
+              "selector": "#events > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Submit an Event",
+              "href": "https://wiki.python.org/moin/PythonEventsCalendar#Submitting_an_Event",
+              "selector": "#events > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "start-shell",
+              "text": ">_ Launch Interactive Shell",
+              "href": "/shell/",
+              "selector": "#start-shell"
+            },
+            {
+              "id": "",
+              "text": "More about defining functions",
+              "href": "https://docs.python.org/3/tutorial/controlflow.html#defining-functions",
+              "selector": "#dive-into-python > ul:nth-of-type(2) > li:nth-of-type(1) > div:nth-of-type(2) > p:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "More control flow tools",
+              "href": "https://docs.python.org/3/tutorial/controlflow.html",
+              "selector": "#dive-into-python > ul:nth-of-type(2) > li:nth-of-type(2) > div:nth-of-type(2) > p:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "More about lists",
+              "href": "https://docs.python.org/3/tutorial/introduction.html#lists",
+              "selector": "#dive-into-python > ul:nth-of-type(2) > li:nth-of-type(3) > div:nth-of-type(2) > p:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "More about simple math functions",
+              "href": "https://docs.python.org/3/tutorial/introduction.html#using-python-as-a-calculator",
+              "selector": "#dive-into-python > ul:nth-of-type(2) > li:nth-of-type(4) > div:nth-of-type(2) > p:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Whet your appetite",
+              "href": "https://docs.python.org/3/tutorial/",
+              "selector": "#dive-into-python > ul:nth-of-type(2) > li:nth-of-type(5) > div:nth-of-type(2) > p:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Learn More",
+              "href": "/doc/",
+              "selector": "#touchnav-wrapper > header:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(4) > p:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "GET 30% OFF PYCHARM",
+              "href": "https://jb.gg/ln1xxm",
+              "selector": "#content > div:nth-of-type(1) > section:nth-of-type(1) > div:nth-of-type(1) > span:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Start with our Beginner’s Guide",
+              "href": "/about/gettingstarted/",
+              "selector": "div:nth-of-type(1) > section:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > p:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python 3.15.3",
+              "href": "/downloads/release/python-3153/",
+              "selector": "div:nth-of-type(1) > section:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(2) > p:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "docs.python.org",
+              "href": "https://docs.python.org",
+              "selector": "div:nth-of-type(1) > section:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(3) > p:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "jobs.python.org",
+              "href": "//jobs.python.org",
+              "selector": "div:nth-of-type(1) > section:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(4) > p:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "More news",
+              "href": "/blogs/",
+              "selector": "section:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(1) > p:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python 3.16.0 alpha 3 is now available",
+              "href": "https://blog.python.org/2026/12/python-3160-alpha-3-is-now-available/",
+              "selector": "div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Stable ABI for Free-Threaded Builds",
+              "href": "https://blog.python.org/2026/12/abi3t/",
+              "selector": "div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python 3.15.3 and 3.14.11 are out",
+              "href": "https://blog.python.org/2026/12/python-3153-31411/",
+              "selector": "div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PSF Grants Program Funding Round: May 1 - September 30, 2027",
+              "href": "https://pyfound.blogspot.com/2026/12/psf-grants-program-funding-round-2027-1.html",
+              "selector": "div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python is for Everyone: Grab PyCharm Pro for 30% off!",
+              "href": "https://pyfound.blogspot.com/2026/12/python-is-for-everyone-grab-pycharm-pro.html",
+              "selector": "div:nth-of-type(3) > div:nth-of-type(1) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "More",
+              "href": "/events/calendars/",
+              "selector": "section:nth-of-type(1) > div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(1) > p:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "SciPy India 2026",
+              "href": "/events/python-events/2200/",
+              "selector": "div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Leiden User Group",
+              "href": "/events/python-user-group/2267/",
+              "selector": "div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Django Girls Quelimane",
+              "href": "/events/python-user-group/2269/",
+              "selector": "div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PyCon CI 2027",
+              "href": "/events/python-events/2252/",
+              "selector": "div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PyLadies Rivers In-Person Python Workshop",
+              "href": "/events/python-user-group/2213/",
+              "selector": "div:nth-of-type(3) > div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "More",
+              "href": "/success-stories/",
+              "selector": "section:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(1) > p:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "“We feel much better equipped now to handle the challenges. And if we run into an issue, we’ll come to Caktus to hammer it out,\" said Stephen Johnston, VP of Engineering, at Force Therapeutics.",
+              "href": "/success-stories/a-startup-healthcare-tech-firm-is-now-poised-for-the-future/",
+              "selector": "#success-story-1101 > blockquote:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "A Startup Healthcare Tech Firm Is Now Poised for the Future",
+              "href": "/success-stories/a-startup-healthcare-tech-firm-is-now-poised-for-the-future/",
+              "selector": "table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(1) > td:nth-of-type(1) > p:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "More",
+              "href": "/about/apps",
+              "selector": "section:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > p:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Django",
+              "href": "https://www.djangoproject.com/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > span:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Pyramid",
+              "href": "https://trypyramid.com/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > span:nth-of-type(1) > a:nth-of-type(2)"
+            },
+            {
+              "id": "",
+              "text": "Bottle",
+              "href": "https://bottlepy.org",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > span:nth-of-type(1) > a:nth-of-type(3)"
+            },
+            {
+              "id": "",
+              "text": "Tornado",
+              "href": "https://www.tornadoweb.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > span:nth-of-type(1) > a:nth-of-type(4)"
+            },
+            {
+              "id": "",
+              "text": "Flask",
+              "href": "https://flask.palletsprojects.com/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > span:nth-of-type(1) > a:nth-of-type(5)"
+            },
+            {
+              "id": "",
+              "text": "Litestar",
+              "href": "https://litestar.dev/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > span:nth-of-type(1) > a:nth-of-type(6)"
+            },
+            {
+              "id": "",
+              "text": "FastAPI",
+              "href": "https://fastapi.tiangolo.com/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > span:nth-of-type(1) > a:nth-of-type(7)"
+            },
+            {
+              "id": "",
+              "text": "tkInter",
+              "href": "https://en.wikipedia.org/wiki/Tkinter",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > span:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PyGObject",
+              "href": "https://pygobject.gnome.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > span:nth-of-type(1) > a:nth-of-type(2)"
+            },
+            {
+              "id": "",
+              "text": "PyQt",
+              "href": "https://riverbankcomputing.com/software/pyqt/intro",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > span:nth-of-type(1) > a:nth-of-type(3)"
+            },
+            {
+              "id": "",
+              "text": "PySide",
+              "href": "https://wiki.qt.io/Qt_for_Python",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > span:nth-of-type(1) > a:nth-of-type(4)"
+            },
+            {
+              "id": "",
+              "text": "Kivy",
+              "href": "https://kivy.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > span:nth-of-type(1) > a:nth-of-type(5)"
+            },
+            {
+              "id": "",
+              "text": "wxPython",
+              "href": "https://www.wxpython.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > span:nth-of-type(1) > a:nth-of-type(6)"
+            },
+            {
+              "id": "",
+              "text": "DearPyGui",
+              "href": "https://dearpygui.readthedocs.io/en/latest/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > span:nth-of-type(1) > a:nth-of-type(7)"
+            },
+            {
+              "id": "",
+              "text": "PyTorch",
+              "href": "https://pytorch.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > span:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "TensorFlow",
+              "href": "https://www.tensorflow.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > span:nth-of-type(1) > a:nth-of-type(2)"
+            },
+            {
+              "id": "",
+              "text": "scikit-learn",
+              "href": "https://scikit-learn.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > span:nth-of-type(1) > a:nth-of-type(3)"
+            },
+            {
+              "id": "",
+              "text": "Transformers",
+              "href": "https://huggingface.co/docs/transformers/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > span:nth-of-type(1) > a:nth-of-type(4)"
+            },
+            {
+              "id": "",
+              "text": "Anthropic",
+              "href": "https://docs.anthropic.com/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > span:nth-of-type(1) > a:nth-of-type(5)"
+            },
+            {
+              "id": "",
+              "text": "LangChain",
+              "href": "https://langchain.com/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > span:nth-of-type(1) > a:nth-of-type(6)"
+            },
+            {
+              "id": "",
+              "text": "SciPy",
+              "href": "https://scipy.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(4) > span:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Pandas",
+              "href": "https://pandas.pydata.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(4) > span:nth-of-type(1) > a:nth-of-type(2)"
+            },
+            {
+              "id": "",
+              "text": "IPython",
+              "href": "https://ipython.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(4) > span:nth-of-type(1) > a:nth-of-type(3)"
+            },
+            {
+              "id": "",
+              "text": "Buildbot",
+              "href": "https://buildbot.net/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(5) > span:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Trac",
+              "href": "https://trac.edgewall.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(5) > span:nth-of-type(1) > a:nth-of-type(2)"
+            },
+            {
+              "id": "",
+              "text": "Roundup",
+              "href": "https://www.roundup-tracker.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(5) > span:nth-of-type(1) > a:nth-of-type(3)"
+            },
+            {
+              "id": "",
+              "text": "Ansible",
+              "href": "https://docs.ansible.com/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(6) > span:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Salt",
+              "href": "https://saltproject.io/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(6) > span:nth-of-type(1) > a:nth-of-type(2)"
+            },
+            {
+              "id": "",
+              "text": "OpenStack",
+              "href": "https://www.openstack.org/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(6) > span:nth-of-type(1) > a:nth-of-type(3)"
+            },
+            {
+              "id": "",
+              "text": "xonsh",
+              "href": "https://xon.sh/",
+              "selector": "div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(6) > span:nth-of-type(1) > a:nth-of-type(4)"
+            },
+            {
+              "id": "",
+              "text": "Python Software Foundation",
+              "href": "/psf/",
+              "selector": "#content > div:nth-of-type(1) > section:nth-of-type(1) > div:nth-of-type(5) > h2:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Learn more",
+              "href": "/psf/",
+              "selector": "#content > div:nth-of-type(1) > section:nth-of-type(1) > div:nth-of-type(5) > p:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Become a Member",
+              "href": "/psf/membership/",
+              "selector": "#content > div:nth-of-type(1) > section:nth-of-type(1) > div:nth-of-type(5) > p:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Donate to the PSF",
+              "href": "/psf/donations/",
+              "selector": "#content > div:nth-of-type(1) > section:nth-of-type(1) > div:nth-of-type(5) > p:nth-of-type(2) > a:nth-of-type(2)"
+            },
+            {
+              "id": "back-to-top-1",
+              "text": "▲ Back to Top",
+              "href": "#python-network",
+              "selector": "#back-to-top-1"
+            },
+            {
+              "id": "",
+              "text": "About",
+              "href": "/about/",
+              "selector": "#container > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Applications",
+              "href": "/about/apps/",
+              "selector": "#container > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Quotes",
+              "href": "/about/quotes/",
+              "selector": "#container > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Getting Started",
+              "href": "/about/gettingstarted/",
+              "selector": "#container > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Help",
+              "href": "/about/help/",
+              "selector": "#container > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Downloads",
+              "href": "/downloads/",
+              "selector": "#container > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "All releases",
+              "href": "/downloads/",
+              "selector": "#container > li:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Source code",
+              "href": "/downloads/source/",
+              "selector": "#container > li:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Windows",
+              "href": "/downloads/windows/",
+              "selector": "#container > li:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "macOS",
+              "href": "/downloads/macos/",
+              "selector": "#container > li:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Android",
+              "href": "/downloads/android/",
+              "selector": "#container > li:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "iOS",
+              "href": "/downloads/ios/",
+              "selector": "#container > li:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(6) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Other Platforms",
+              "href": "/download/other/",
+              "selector": "#container > li:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(7) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "License",
+              "href": "https://docs.python.org/3/license.html",
+              "selector": "#container > li:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(8) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Alternative Implementations",
+              "href": "/download/alternatives",
+              "selector": "#container > li:nth-of-type(2) > ul:nth-of-type(1) > li:nth-of-type(9) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Documentation",
+              "href": "/doc/",
+              "selector": "#container > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Docs",
+              "href": "/doc/",
+              "selector": "#container > li:nth-of-type(3) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Audio/Visual Talks",
+              "href": "/doc/av",
+              "selector": "#container > li:nth-of-type(3) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Beginner's Guide",
+              "href": "https://wiki.python.org/python/getting-started/BeginnersGuide.html",
+              "selector": "#container > li:nth-of-type(3) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "FAQ",
+              "href": "https://docs.python.org/3/faq/",
+              "selector": "#container > li:nth-of-type(3) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Non-English Docs",
+              "href": "https://translations.python.org/",
+              "selector": "#container > li:nth-of-type(3) > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PEP Index",
+              "href": "https://peps.python.org",
+              "selector": "#container > li:nth-of-type(3) > ul:nth-of-type(1) > li:nth-of-type(6) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Books",
+              "href": "https://wiki.python.org/moin/PythonBooks",
+              "selector": "#container > li:nth-of-type(3) > ul:nth-of-type(1) > li:nth-of-type(7) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Essays",
+              "href": "/doc/essays/",
+              "selector": "#container > li:nth-of-type(3) > ul:nth-of-type(1) > li:nth-of-type(8) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Community",
+              "href": "/community/",
+              "selector": "#container > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Diversity",
+              "href": "/community/diversity/",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Mailing Lists",
+              "href": "/community/lists/",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "IRC",
+              "href": "/community/irc/",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Forums",
+              "href": "/community/forums/",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PSF Annual Impact Report",
+              "href": "/psf/annual-report/2024/",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Conferences",
+              "href": "/community/workshops/",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(6) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Special Interest Groups",
+              "href": "/community/sigs/",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(7) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Logo",
+              "href": "/community/logos/",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(8) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Wiki",
+              "href": "https://wiki.python.org/moin/",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(9) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Code of Conduct",
+              "href": "/psf/conduct/",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(10) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Community Awards",
+              "href": "/community/awards",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(11) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Get Involved",
+              "href": "/psf/get-involved/",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(12) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Shared Stories",
+              "href": "/psf/community-stories/",
+              "selector": "#container > li:nth-of-type(4) > ul:nth-of-type(1) > li:nth-of-type(13) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Success Stories",
+              "href": "/success-stories/",
+              "selector": "#container > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Arts",
+              "href": "/success-stories/category/arts/",
+              "selector": "#container > li:nth-of-type(5) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Business",
+              "href": "/success-stories/category/business/",
+              "selector": "#container > li:nth-of-type(5) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Education",
+              "href": "/success-stories/category/education/",
+              "selector": "#container > li:nth-of-type(5) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Engineering",
+              "href": "/success-stories/category/engineering/",
+              "selector": "#container > li:nth-of-type(5) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Government",
+              "href": "/success-stories/category/government/",
+              "selector": "#container > li:nth-of-type(5) > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Scientific",
+              "href": "/success-stories/category/scientific/",
+              "selector": "#container > li:nth-of-type(5) > ul:nth-of-type(1) > li:nth-of-type(6) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Software Development",
+              "href": "/success-stories/category/software-development/",
+              "selector": "#container > li:nth-of-type(5) > ul:nth-of-type(1) > li:nth-of-type(7) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "News",
+              "href": "/blogs/",
+              "selector": "#container > li:nth-of-type(6) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python News",
+              "href": "/blogs/",
+              "selector": "#container > li:nth-of-type(6) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PSF Newsletter",
+              "href": "/psf/newsletter/",
+              "selector": "#container > li:nth-of-type(6) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PSF News",
+              "href": "https://pyfound.blogspot.com",
+              "selector": "#container > li:nth-of-type(6) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "PyCon US News",
+              "href": "https://pycon.blogspot.com/",
+              "selector": "#container > li:nth-of-type(6) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Insider",
+              "href": "https://blog.python.org",
+              "selector": "#container > li:nth-of-type(6) > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "News from the Community",
+              "href": "https://planetpython.org/",
+              "selector": "#container > li:nth-of-type(6) > ul:nth-of-type(1) > li:nth-of-type(6) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Events",
+              "href": "/events/",
+              "selector": "#container > li:nth-of-type(7) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Events",
+              "href": "/events/python-events/",
+              "selector": "#container > li:nth-of-type(7) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "User Group Events",
+              "href": "/events/python-user-group/",
+              "selector": "#container > li:nth-of-type(7) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Events Archive",
+              "href": "/events/python-events/past/",
+              "selector": "#container > li:nth-of-type(7) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "User Group Events Archive",
+              "href": "/events/python-user-group/past/",
+              "selector": "#container > li:nth-of-type(7) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Submit an Event",
+              "href": "https://wiki.python.org/moin/PythonEventsCalendar#Submitting_an_Event",
+              "selector": "#container > li:nth-of-type(7) > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Contributing",
+              "href": "/dev/",
+              "selector": "#container > li:nth-of-type(8) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Developer's Guide",
+              "href": "https://devguide.python.org/",
+              "selector": "#container > li:nth-of-type(8) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Issue Tracker",
+              "href": "https://github.com/python/cpython/issues",
+              "selector": "#container > li:nth-of-type(8) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "python-dev list",
+              "href": "https://mail.python.org/mailman/listinfo/python-dev",
+              "selector": "#container > li:nth-of-type(8) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Core Mentorship",
+              "href": "/dev/core-mentorship/",
+              "selector": "#container > li:nth-of-type(8) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Report a Security Issue",
+              "href": "/dev/security/",
+              "selector": "#container > li:nth-of-type(8) > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)"
+            },
+            {
+              "id": "back-to-top-2",
+              "text": "▲ Back to Top",
+              "href": "#python-network",
+              "selector": "#back-to-top-2"
+            },
+            {
+              "id": "",
+              "text": "Help & General Contact",
+              "href": "/about/help/",
+              "selector": "#site-map > div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Diversity Initiatives",
+              "href": "/community/diversity/",
+              "selector": "#site-map > div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Submit Website Bug",
+              "href": "https://github.com/python/pythondotorg/issues",
+              "selector": "#site-map > div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Status",
+              "href": "https://status.python.org/",
+              "selector": "#site-map > div:nth-of-type(2) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Python Software Foundation",
+              "href": "/psf-landing/",
+              "selector": "div:nth-of-type(1) > div:nth-of-type(1) > p:nth-of-type(1) > small:nth-of-type(1) > span:nth-of-type(2) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Legal Statements",
+              "href": "/about/legal/",
+              "selector": "div:nth-of-type(1) > div:nth-of-type(1) > p:nth-of-type(1) > small:nth-of-type(1) > span:nth-of-type(3) > a:nth-of-type(1)"
+            },
+            {
+              "id": "",
+              "text": "Privacy Notice",
+              "href": "https://policies.python.org/python.org/Privacy-Notice/",
+              "selector": "div:nth-of-type(1) > div:nth-of-type(1) > p:nth-of-type(1) > small:nth-of-type(1) > span:nth-of-type(4) > a:nth-of-type(1)"
+            }
+          ],
+          "fixture": null,
+          "target_url": "https://www.python.org/",
+          "opened": true
+        },
+        "error": null
+      },
+      "verified": true,
+      "elapsed_s": 8.95,
+      "planner_latency_ms": 2717,
+      "observation_excerpt": "前台窗口：Welcome to Python.org - 个人 - Microsoft​ Edge (hwnd=1902112)\n可见窗口：Welcome to Python.org - 个人 - Microsoft​ Edge；查找 Git 上的 Freefall — DeepSeek Harness；Windows 输入体验\n前台窗口 UIA 文本：\nWelcome to Python.org - 个人 - Microsoft​ Edge\nWelcome to Python.org - Microsoft Edge\n无标题 - 个人 - Microsoft​ Edge\n最小化\n最大化\n还原\n关闭\n工作区按钮\n默认窗口\n应用栏\n返回\n前进\n刷新\n主页\nCopilot\n查看站点信息\n地址和搜索栏\nhttps://www.python.org\n打开右侧的左侧链接\n搜索图标\n搜索或输入 Web 地址\n翻译\n要打开此链接，请选择一个应用\n应用程序可用。安装\n详细了解 Microsoft Edge\n进入阅读模式(F9)\n更新此网站的自动配置文件切换首选项\n查看虚拟卡号\n分屏\n立即购买，稍后支付\n保存地址？\n更多操作\n将此页面添加到收藏夹(Ctrl+D)\n清除输入\n合成\n扩展\n控制你的音乐、视频等内容\n收藏夹\n历史记录\n下载\n性能\nMicrosoft Edge 安全网络已连接\n自定义 Edge\n屏幕截图\n阅读模式\n共享\n发送反馈\n应用\n个人 个人资料\n设置及其他 (Alt+F)\n收藏夹栏\n未命名文件夹\n分隔符\n管理的收藏夹\n保存的选项卡组\n标签页组\n导入收藏夹\n包含隐藏的收藏夹的菜单\n其他收藏夹\n若要进行快速访问，请将你的网址收藏放在此收藏夹栏上。\n立即管理收藏夹\n信息栏容器\n信息栏\n你使用的是不受支持的命令行标志: --no-sandbox。这会带来稳定性和安全风险。\nChrome Legacy Window\n在拆分屏幕中打开\n侧窗格\n侧面板调整大小图柄(可拖动)\n标签页栏\n搜索标签页\n标签页搜索\nWelcome to Python.org\n对此标签页静音\n协作者个人资料照片\n关闭标签页\n新建标签页\n固定窗格\n翻译 英语 页面?\n翻译为\n中文（简体）\n以后再说\n更多\n当前浏览器页面：Welcome to Python.org | https://www.python.org/\n页面文本：\nSkip to content\nPython\nPSF\nDocs\nPyPI\nJobs\nCommunity\nDonate\n \nSearch This Site\n GO\nSocialize\nAbout\nDownloads\nDocumentation\nCommunity\nSuccess Stories\nNews\nEvents\n# Write Fibonacci series up to n\n>>> def fib(n):\n...     a, b = 0, 1\n...     while a < n:\n...         print(a, end=' ')\n...         a, b = b, a+b\n...     print()\n...\n>>> fib(1000)\n0 1 1 2 3 5 8 13 21 34 55 89 144 233 377 610 987\n\nFunctions Defined\n\nThe core of extensible programming is defining functions. Python allows mandatory and optional arguments, keyword arguments, and even arbitrary argument lists. More about defining functions\n\n1\n2\n3\n4\n5\n\nPython is a programming language that lets you work quickly and integrate systems more effectively. Learn More\n\n 🐍⚡Support Python for everyone by grabbing a 30% discount on PyCharm- ALL proceeds go to the Python Software Foundation!   GET 30% OFF PYCHARM\nGet Started\n\nWhether you're new to programming or an experienced developer, it's easy to learn and use Python.\n\nStart with our Beginner’s Guide\n\nDownload\n\nPython source code and installers are available for download for all versions!\n\nLatest: Python 3.15.3\n\nDocs\n\nDocumentation for Python's standard library, along with tutorials and\n输入框：#id-search-field[Search]\n按钮：#submit[GO]\n链接：#top > nav:nth-of-type(1) > div:nth-of-type(1) > a:nth-of-type(1)[Skip to content]；#close-python-network[▼ Close]；#top > nav:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)[Python]；#top > nav:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)[PSF]；#top > nav:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)[Docs]；#top > nav:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(4) > a:nth-of-type(1)[PyPI]；#top > nav:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(5) > a:nth-of-type(1)[Jobs]；#top > nav:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(6) > a:nth-of-type(1)[Community]；#python-network[▲ The Python Network]；#touchnav-wrapper > header:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > a:nth-of-type(1)[/]；#touchnav-wrapper > header:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > a:nth-of-type(1)[Donate]；#site-map-link[≡ Menu]；div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)[A A]；div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > a:nth-of-type(1)[Smaller]；div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(2) > a:nth-of-type(1)[Larger]；div:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(1) > ul:nth-of-type(1) > li:nth-of-type(3) > a:nth-of-type(1)[Reset]\n（另有 203 个链接未列出）\n提示：用上述 selector 调 browser_fill/browser_select/browser_click；操作后以最新页面文本为准。"
+    },
+    {
+      "turn": 2,
+      "kind": "finish",
+      "thought": "页面已打开且观察结果包含标题和顶部导航栏目，可直接完成回答。",
+      "success": true,
+      "answer": "页面标题：Welcome to Python.org\n\n页面顶部导航中的三个栏目名称示例：About、Downloads、Documentation",
+      "planner_latency_ms": 3937,
+      "elapsed_s": 3.94
+    }
+  ],
+  "history_evidence": [
+    "browser_open"
+  ],
+  "prior_turns": []
+}

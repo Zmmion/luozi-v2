@@ -489,7 +489,7 @@ class ToolContractTests(unittest.TestCase):
         self.assertTrue(callable(self.tb.observe))
         self.assertTrue(callable(self.tb.cleanup))
         self.assertIsNone(self.tb.trace_dir)
-        # exactly the documented 24 tools are registered (13 core + 5 sandbox + 6 browser)
+        # exactly the documented 25 tools are registered (13 core + 5 sandbox + 6 browser + visual_click)
         self.assertEqual(
             set(T.TOOL_NAMES),
             {
@@ -511,6 +511,7 @@ class ToolContractTests(unittest.TestCase):
                 "browser_select",
                 "browser_click",
                 "browser_close",
+                "visual_click",
                 "read_window",
                 "press_keys",
                 "type_text",
@@ -520,7 +521,7 @@ class ToolContractTests(unittest.TestCase):
             },
         )
         self.assertEqual(set(T._TOOL_HANDLERS), set(T.TOOL_NAMES))
-        self.assertEqual(len(T.TOOL_NAMES), 24)
+        self.assertEqual(len(T.TOOL_NAMES), 25)
         # the default sandbox root is <luozi-v2>/_sandbox (resolved)
         self.assertEqual(self.tb._sandbox_root, (ROOT / "_sandbox").resolve())
 

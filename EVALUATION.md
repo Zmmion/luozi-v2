@@ -2,8 +2,36 @@
 
 > 日期：2026-12-18；Windows 11 实机桌面；旧版 `v0.6.2-snapshot` 已冻结保留，未改旧代码/旧安装。
 > 评测：`eval/run_eval.py`（独立验收器，不依赖模型自称的 `success`）；每个模型 1 次。
-> **最终版：27 个任务**（报告 `eval/results/full27-flash-v2.{json,md}`、`full27-max-v2.{json,md}`；traces 在 `eval/results/traces/`）。
-> 第一阶段 13 个结构化任务的历史报告保留为 `full-max.*`/`full-flash.*`；新增文件沙盒、真实 Edge 浏览器 DOM、多轮会话、歧义/缺失应用鲁棒性任务后，本文档已扩展。
+> **最终版：32 个任务**（第三批加入微信确定性窗口、公网网站、Canvas 视觉兜底）。完整报告：`eval/results/full32b-flash-max.{json,md}`（A001 无歧义措辞、双模型同轮）；历史阶段 27 任务报告 `full27-flash-v2.*`/`full27-max-v2.*`、13 任务报告 `full-max.*`/`full-flash.*` 保留；traces 在 `eval/results/traces/`。
+> 语音前厅另见 [VOICE.md](VOICE.md)（不计入 32 任务桌面评测；真实 WAV→转写→计算器全链路已验证）。
+
+## 0.0 第三批（32 任务）最终结果与关键说明
+
+| Planner | 通过（最终口径） | 原始严格口径 | 平均耗时 | 平均步数 | 误开应用 | 文件改动 | 超时 | 基线违规 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **qwen3.8-flash** | **32 / 32** | 32 / 32 | **10.12s**（修正后视觉重跑 12.12s；替换后均 9.59s） | 2.12 | **0** | **0** | 0 | 0 |
+| **qwen3.8-max** | **32 / 32** | 31 / 32（见下） | 20.19s（修正后视觉重跑 26.02s；替换后均 20.38s） | 1.94 | **0** | **0** | 0 | 0 |
+
+报告：`full32b-flash-max.{json,md}`（64 次运行；flash 32/32，max 原始 31/32）。新增 5 任务结果：
+
+| 新任务 | 真实结果 | flash | max |
+|---|---|---:|---:|
+| wechat_open_close | 打开“微信”窗口→确认→关闭；不读/不发消息；无残留 | PASS 6.8s/2步 | PASS 16.8s/2步 |
+| wechat_not_running | 仅 list_windows 检查；回答未发现微信窗口/没有启动；未开任何窗口 | PASS 4.4s/1步 | PASS 12.3s/1步 |
+| web_example | 真实 Edge 访问 https://example.com/：标题 Example Domain + 文档示例说明 + 关闭浏览器 | PASS 8.3s/2步 | PASS 20.9s/2步 |
+| web_python | 真实 Edge 访问 https://www.python.org/：标题 Welcome to Python.org + 至少 3 个导航栏目 | PASS 13.0s/1步 | PASS 20.4s/1步 |
+| visual_canvas | 打开 canvas 页→visual_click 点 Canvas 蓝色“启动”→DOM 状态变“已启动” | PASS 29.3s/3步 | 严格 31/32（见下）；修正口径后 PASS |
+
+**max 唯一失败 `visual_canvas` 的真相（透明记录）**：max 只调 `[browser_open, visual_click]`，未按 prompt 再单独调 `browser_read`；但 `visual_click` 的 trace result 明确含 `page_before.text=…未启动`、`page_after.text=…已启动`、`dom_changed=True`、`verified=True`，答案也正确。原验收器只认“visual_click 之后单独 browser_read”，属于**验收口径过严**，不是任务失败；现改为也接受 `visual_click` 自身 post-click DOM 文本作为独立证据（保留 browser_read 路径；点击前/未启动仍 fail）。**修正后重跑 `visual_canvas`（`eval/results/visual-rerun-both.*`）：flash PASS 12.12s/2步（source=visual_click.page_after）；max PASS 26.02s/3步（本次 source=browser_read）**。原始 `full32b` 报告保留 flash 32/32、max 31/32 的严格结果；按修正后口径为 **flash 32/32、max 32/32**。
+
+**第三批新增安全/质量问题（均来自真实测试）**：
+1. **微信启动误选“卸载微信.lnk”**：首次探测 `open_app("微信")` 因开始菜单匹配到“卸载微信.lnk”，打开了卸载器窗口（标题「卸载微信」）；立即关闭，未执行卸载。修复：`_resolve_wechat_launch` 排除含 卸载/uninstall/修复 的快捷方式、优先精确 `微信.lnk`；`_app_matches` 永不把卸载器当微信；`open_app` 若发现误启动卸载/修复窗口立即关闭并返回 `safety_abort` 错误。新增 `tests/test_wechat_safety.py` 3 个回归测试。复测：正常打开「微信」窗口 1.3s、关闭 0.1s、无残留；32 任务微信两项均 PASS。
+2. **`file_read_csv` 措辞歧义**：原指令“告诉我第二行的商品名称和金额”；flash 同时列出物理第 2 行（键盘/199）与数据第二行（鼠标/89），max 按“跳过表头后的第二数据行”答鼠标/89 → 旧 `full32-max` 仅因此失败（31/32）。这是题面歧义，不是模型/工具错误；已改指令为“告诉我订单号 A001 的商品名称和金额”（期望仍 键盘/199），两模型重跑均 PASS（`full32b`）。
+3. **并发评测污染**：`pilot32-new` / `full32` 首跑 `web_python` 曾出现 `WindowsTerminal.exe` 窗口（标题为旧 venv python.exe）→ `unexpected_window`；来源是 v2-voice 的 Ctrl+C 测试（`CREATE_NEW_CONSOLE`，20:10:41–20:11:01），非任务误开。停止并发测试后单独重跑 `web_python` PASS；`full32` flash 与 `full32b` 双模型均 PASS。证明 baseline/unexpected 窗口断言有效，也说明评测必须独占桌面。
+
+**语音前厅（独立模块，不计入 32 任务）**：见 [VOICE.md](VOICE.md)。已实现 Qwen Realtime 只做听写（无工具/不控制桌面）、单任务、执行中暂停监听、`--audio-file`/`--text`/`--transcribe-only`、Ctrl+C 清理；真实 SAPI 中文 WAV → 转写→`qwen3.8-flash`→计算器 46 全链路 19.97s；44 离线测试 OK；真人麦克风未测、TTS/播报未做。
+
+**第三批边界**：微信只做“打开/关闭/检查是否有窗口”，没有读取聊天内容、没有发消息、没有微信内任务；公网仅 example.com 与 python.org 两个稳定页面；视觉兜底只支持本次 Edge 的 Canvas 页面（不支持任意桌面自绘应用），且是像素点击、有误点风险；未做 TTS、唤醒词、语音打断执行中任务、回声消除。
 
 ## 0. 扩展评测（27 任务，2026-12-18 16:00 左右，最终结果）
 

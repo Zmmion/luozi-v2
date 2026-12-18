@@ -1,0 +1,2 @@
+{"ts": "2026-12-18T20:48:25.486", "tool": "open_app", "args": {"app": "微信"}, "ok": true, "verified": true, "summary": "已启动微信并验证前台窗口「微信」（hwnd=19268684）", "error": null, "elapsed_ms": 989}
+{"ts": "2026-12-18T20:48:29.999", "tool": "close_app", "args": {"app": "微信"}, "ok": true, "verified": true, "summary": "已关闭微信窗口 1 个（hwnd=19268684）；验证无残留可见窗口", "error": null, "elapsed_ms": 80}

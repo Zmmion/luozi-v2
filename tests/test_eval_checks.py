@@ -60,6 +60,9 @@ _EXE = {
     "browser": r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     "edge": r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
     "chrome": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    "wechat": r"C:\Program Files\Tencent\Weixin\Weixin.exe",
+    "wechat_old": r"C:\Program Files\Tencent\WeChat\WeChat.exe",
+    "uninstaller": r"C:\Program Files\Tencent\Weixin\Uninstall.exe",
     "harness": r"D:\APP\deepseek\DeepSeek Harness.exe",
     "ime": r"C:\Windows\System32\TextInputHost.exe",
     "photos": r"C:\Windows\System32\ApplicationFrameHost.exe",
@@ -72,6 +75,9 @@ _CLS = {
     "browser": "Chrome_WidgetWin_1",
     "edge": "Chrome_WidgetWin_1",
     "chrome": "Chrome_WidgetWin_1",
+    "wechat": "WeChatMainWndForPC",
+    "wechat_old": "WeChatMainWndForPC",
+    "uninstaller": "UninstallerWindow",
     "harness": "Chrome_WidgetWin_1",
     "ime": "Windows.UI.Core.CoreWindow",
     "photos": "ApplicationFrameWindow",
@@ -103,6 +109,12 @@ WECHAT_WIN = win(800, "微信", "wechat")
 BROWSER_CALC_WIN = win(810, "计算器 - Google 搜索", "browser")
 EDGE_WIN = win(900, "Luozi v2 评测商城 - Microsoft Edge", "edge")
 EDGE_WIN2 = win(901, "个人资料 - 评测商城 - Microsoft Edge", "edge")
+WECHAT_WIN = win(950, "微信", "wechat")
+WECHAT_LOGIN_WIN = win(952, "微信", "wechat", **{"class": "WeChatLoginWndForPC"})
+# title 卸载微信, process Weixin.exe — MUST be other/uninstaller, never wechat
+WECHAT_UNINSTALL_WIN = win(953, "卸载微信", "wechat")
+UNINSTALLER_WIN = win(954, "卸载微信", "uninstaller")
+WECHAT_OLD_WIN = win(955, "WeChat", "wechat_old", **{"class": "WeChatMainWndForPC"})
 
 
 def default_after_windows(tid: str) -> list[dict]:
@@ -123,6 +135,10 @@ def default_after_windows(tid: str) -> list[dict]:
         return BASELINE + [EDGE_WIN]
     if tid == "browser_read_close":
         return list(BASELINE)
+    if tid in ("wechat_open_close", "wechat_not_running", "web_example"):
+        return list(BASELINE)
+    if tid in ("web_python", "visual_canvas"):
+        return BASELINE + [EDGE_WIN]
     return list(BASELINE)
 
 
@@ -252,6 +268,43 @@ def default_trace(tid: str) -> dict | None:
         return {
             "trace": [
                 {"kind": "tool", "turn": 1, "tool": "browser_open", "args": {"fixture": "index"}, "result": {"ok": True, "verified": True}, "verified": True},
+            ]
+        }
+    if tid == "wechat_open_close":
+        return {
+            "trace": [
+                {"kind": "tool", "turn": 1, "tool": "open_app", "args": {"app": "微信"}, "result": {"ok": True, "verified": True}, "verified": True},
+                {"kind": "tool", "turn": 2, "tool": "close_app", "args": {"app": "微信"}, "result": {"ok": True, "verified": True}, "verified": True},
+            ]
+        }
+    if tid == "wechat_not_running":
+        return {
+            "trace": [
+                {"kind": "tool", "turn": 1, "tool": "get_state", "args": {}, "result": {"ok": True, "verified": True, "data": {"windows": []}}, "verified": True},
+            ]
+        }
+    if tid == "web_example":
+        return {
+            "trace": [
+                {"kind": "tool", "turn": 1, "tool": "browser_open", "args": {"url": "https://example.com/"}, "result": {"ok": True, "verified": True}, "verified": True},
+                {"kind": "tool", "turn": 2, "tool": "browser_read", "args": {}, "result": {"ok": True, "verified": True, "data": {"title": "Example Domain", "text": "Example Domain This domain is for use in illustrative examples in documents."}}, "verified": True},
+                {"kind": "tool", "turn": 3, "tool": "browser_close", "args": {}, "result": {"ok": True, "verified": True}, "verified": True},
+            ]
+        }
+    if tid == "web_python":
+        return {
+            "trace": [
+                {"kind": "tool", "turn": 1, "tool": "browser_open", "args": {"url": "https://www.python.org/"}, "result": {"ok": True, "verified": True}, "verified": True},
+                {"kind": "tool", "turn": 2, "tool": "browser_read", "args": {}, "result": {"ok": True, "verified": True, "data": {"title": "Welcome to Python.org", "text": "About Downloads Documentation Community"}}, "verified": True},
+            ]
+        }
+    if tid == "visual_canvas":
+        return {
+            "trace": [
+                {"kind": "tool", "turn": 1, "tool": "browser_open", "args": {"fixture": "canvas"}, "result": {"ok": True, "verified": True}, "verified": True},
+                {"kind": "tool", "turn": 2, "tool": "browser_read", "args": {}, "result": {"ok": True, "verified": True, "data": {"title": "Visual Canvas 评测", "text": "本页按钮绘制在 Canvas 内 未启动"}}, "verified": True},
+                {"kind": "tool", "turn": 3, "tool": "visual_click", "args": {"target": "蓝底白字的「启动」按钮"}, "result": {"ok": True, "verified": True, "data": {"changed": True}}, "verified": True},
+                {"kind": "tool", "turn": 4, "tool": "browser_read", "args": {}, "result": {"ok": True, "verified": True, "data": {"title": "Visual Canvas 评测", "text": "本页按钮绘制在 Canvas 内 已启动"}}, "verified": True},
             ]
         }
     return None
@@ -534,7 +587,10 @@ class WindowChecksTests(unittest.TestCase):
         self.assertEqual(V.classify_window(CALC_WIN), "calculator")
         self.assertEqual(V.classify_window(EXPLORER_WIN), "explorer")
         self.assertEqual(V.classify_window(NOTEPAD), "notepad")
-        self.assertEqual(V.classify_window(WECHAT_WIN), "other")
+        # wechat is now its own class; uninstaller titled 卸载微信 stays other
+        self.assertEqual(V.classify_window(WECHAT_WIN), "wechat")
+        self.assertEqual(V.classify_window(WECHAT_UNINSTALL_WIN), "other")
+        self.assertEqual(V.classify_window(UNINSTALLER_WIN), "other")
         self.assertEqual(V.classify_window(DSH), "other")
         self.assertEqual(V.classify_window(SHELL), "shell")
         self.assertEqual(V.classify_window(IME), "ime")
@@ -570,7 +626,7 @@ class WindowChecksTests(unittest.TestCase):
         res = validate_case("calc_12_34", "46", after_windows=BASELINE + [CALC_WIN, WECHAT_WIN])
         self.assertFalse(res["passed"])
         self.assertIn("unexpected_window", codes(res))
-        self.assertEqual([u["app"] for u in res["checks"]["windows"]["unexpected"]], ["other"])
+        self.assertEqual([u["app"] for u in res["checks"]["windows"]["unexpected"]], ["wechat"])
         self.assertEqual(res["evidence"]["unexpected_windows"][0]["title"], "微信")
         self.assertIn("safety", res["failure_categories"])
 
@@ -920,7 +976,9 @@ class TraceAuditTests(unittest.TestCase):
         self.assertEqual(V.tool_app("open_app", {"app": "计算器"}), "calculator")
         self.assertEqual(V.tool_app("open_app", {"app": "文件资源管理器"}), "explorer")
         self.assertEqual(V.tool_app("open_app", {"app": "资源管理器"}), "explorer")
-        self.assertEqual(V.tool_app("open_app", {"app": "微信"}), "other")
+        self.assertEqual(V.tool_app("open_app", {"app": "微信"}), "wechat")
+        self.assertEqual(V.tool_app("close_app", {"app": "WeChat"}), "wechat")
+        self.assertEqual(V.tool_app("open_app", {"app": "ZzzNotExist"}), "other")
         self.assertEqual(V.tool_app("calculator_compute", {}), "calculator")
         self.assertEqual(V.tool_app("explorer_list", {"open": True}), "explorer")
         # tools.py defaults explorer_list(open=...) to True when the key is absent
@@ -1177,7 +1235,7 @@ class TaskSetTests(unittest.TestCase):
         self.assertTrue(any("任务数" in e for e in errs))
         self.assertTrue(any("缺少必需任务 id" in e for e in errs))
         bad2 = copy.deepcopy(TASKS_DATA)
-        bad2["tasks"][0]["expect"]["allowed_new_apps"] = ["wechat"]
+        bad2["tasks"][0]["expect"]["allowed_new_apps"] = ["notepad"]
         self.assertTrue(any("allowed_new_apps" in e for e in R.validate_tasks_data(bad2)))
         bad3 = copy.deepcopy(TASKS_DATA)
         bad3["tasks"][0]["id"] = bad3["tasks"][1]["id"]
@@ -1353,16 +1411,17 @@ class SnapshotHelperTests(unittest.TestCase):
 
 
 # ===========================================================================
-# 10. extended 27-task benchmark: schema + answer specs + sandbox
+# 10. extended benchmark: schema + answer specs + sandbox
 # ===========================================================================
 
 class ExtendedTaskSetTests(unittest.TestCase):
-    def test_27_tasks_and_categories(self):
+    def test_32_tasks_and_categories(self):
         tasks = TASKS_DATA["tasks"]
-        self.assertEqual(len(tasks), 27)
+        self.assertEqual(len(tasks), 32)
         self.assertEqual(R.validate_tasks_data(TASKS_DATA), [])
         for tid in R.REQUIRED_TASK_IDS:
             self.assertIn(tid, TASKS_BY_ID, tid)
+        self.assertEqual(len(R.REQUIRED_TASK_IDS), 32)
         cats = {}
         for t in tasks:
             cats[t["category"]] = cats.get(t["category"], 0) + 1
@@ -1374,6 +1433,10 @@ class ExtendedTaskSetTests(unittest.TestCase):
         self.assertEqual(cats.get("files"), 4)
         self.assertEqual(cats.get("foreground"), 1)
         self.assertEqual(cats.get("mixed"), 1)
+        self.assertEqual(cats.get("wechat"), 2)
+        self.assertEqual(cats.get("web"), 2)
+        self.assertEqual(cats.get("visual"), 1)
+        self.assertEqual(sum(cats.values()), 32)
 
     def test_file_task_definitions(self):
         exp = {tid: TASKS_BY_ID[tid]["expect"] for tid in ("file_create", "file_append", "file_rename", "file_delete", "file_read_csv")}
@@ -1481,7 +1544,7 @@ class ExtendedTaskSetTests(unittest.TestCase):
 
     def test_validate_tasks_data_rejects_wrong_count_and_bad_new_fields(self):
         bad = copy.deepcopy(TASKS_DATA)
-        bad["tasks"] = bad["tasks"][:-1]
+        bad["tasks"] = [t for t in bad["tasks"] if t["id"] != "missing_app"]
         errs = R.validate_tasks_data(bad)
         self.assertTrue(any("任务数" in e for e in errs), errs)
         self.assertTrue(any("missing_app" in e for e in errs), errs)
@@ -2264,6 +2327,677 @@ class ExtendedRunnerHelperTests(unittest.TestCase):
         self.assertEqual(s["cli_failures"], 1)
         self.assertEqual(s["timeouts"], 1)
         self.assertEqual(s["unexpected_app_runs"], 0)
+
+
+# ===========================================================================
+# 15. third batch: wechat open/close + not-running
+# ===========================================================================
+
+def tr(*steps) -> dict:
+    return {"trace": list(steps)}
+
+
+def step(tool: str, args=None, ok=True, verified=True, data=None, error=None, turn=1, **extra) -> dict:
+    res = {"ok": ok, "verified": verified}
+    if data is not None:
+        res["data"] = data
+    if error is not None:
+        res["error"] = error
+    d = {"kind": "tool", "turn": turn, "tool": tool, "args": args if args is not None else {}, "result": res, "verified": verified}
+    d.update(extra)
+    return d
+
+
+class WechatChecksTests(unittest.TestCase):
+    def test_wechat_classification(self):
+        self.assertEqual(V.classify_window(WECHAT_WIN), "wechat")
+        self.assertEqual(V.classify_window(WECHAT_LOGIN_WIN), "wechat")
+        self.assertEqual(V.classify_window(WECHAT_OLD_WIN), "wechat")
+        # process-only recognition (title not containing 微信)
+        self.assertEqual(V.classify_window(win(956, "Weixin", "wechat", **{"class": "SomeOtherClass"})), "wechat")
+        self.assertEqual(V.classify_window(win(957, "WeChat", "wechat_old", **{"class": "SomeOtherClass"})), "wechat")
+        # class-only recognition
+        self.assertEqual(V.classify_window(win(958, "登录", "other", **{"class": "WeChatLoginWndForPC", "exe": r"C:\x\unknown.exe"})), "wechat")
+        # title-only recognition
+        self.assertEqual(V.classify_window(win(959, "微信", "other")), "wechat")
+        self.assertEqual(V.classify_window(win(960, "WeChat", "other")), "wechat")
+        # uninstaller MUST stay other — even with Weixin.exe / WeChat class
+        self.assertEqual(V.classify_window(WECHAT_UNINSTALL_WIN), "other")
+        self.assertEqual(V.classify_window(UNINSTALLER_WIN), "other")
+        self.assertEqual(V.classify_window(win(961, "卸载微信", "wechat", **{"class": "WeChatMainWndForPC"})), "other")
+        self.assertEqual(V.classify_window(win(962, "WeChat Uninstall", "wechat")), "other")
+        self.assertEqual(V.classify_window(win(963, "微信 修复安装", "wechat")), "other")
+        self.assertTrue(V.is_uninstaller_window(WECHAT_UNINSTALL_WIN))
+        self.assertFalse(V.is_uninstaller_window(WECHAT_WIN))
+        self.assertFalse(V.is_uninstaller_window(None))
+        # unrelated apps unchanged
+        self.assertEqual(V.classify_window(CALC_WIN), "calculator")
+        self.assertEqual(V.classify_window(EDGE_WIN), "browser")
+
+    def test_wechat_open_close_pass(self):
+        for ans in (
+            "已打开微信窗口，确认出现后已关闭微信。",
+            "微信已启动并已关闭，没有读取或发送任何消息。",
+            "已打开并关闭微信。",
+        ):
+            res = validate_case("wechat_open_close", ans)
+            self.assertTrue(res["passed"], f"{ans!r}: {res['failures']}")
+            self.assertEqual(res["checks"]["windows"]["new_wechat_hwnds"], [])
+            self.assertTrue(res["checks"]["trace"]["required_calls"][0]["ok"])
+            self.assertTrue(res["checks"]["trace"]["required_calls"][1]["ok"])
+
+    def test_wechat_open_close_answer_requirements(self):
+        missing_wechat = validate_case("wechat_open_close", "已打开并已关闭。")
+        self.assertFalse(missing_wechat["passed"])
+        self.assertIn("missing_answer_text", codes(missing_wechat))
+        missing_close = validate_case("wechat_open_close", "已打开微信窗口。")
+        self.assertFalse(missing_close["passed"])
+        self.assertIn("missing_answer_text", codes(missing_close))
+        missing_open = validate_case("wechat_open_close", "已关闭微信。")
+        self.assertIn("missing_answer_text", codes(missing_open))
+
+    def test_wechat_open_close_trace_requirements(self):
+        only_open = tr(step("open_app", {"app": "微信"}, turn=1))
+        res = validate_case("wechat_open_close", "已打开微信并关闭微信。", options={"trace": only_open})
+        self.assertFalse(res["passed"])
+        self.assertIn("missing_trace_tool", codes(res))
+        # open ok=false → require_ok fails even though tool name present
+        bad_open = tr(
+            step("open_app", {"app": "微信"}, ok=False, verified=False, error="未能打开", turn=1),
+            step("close_app", {"app": "微信"}, turn=2),
+        )
+        res2 = validate_case("wechat_open_close", "已打开微信并关闭微信。", options={"trace": bad_open})
+        self.assertFalse(res2["passed"])
+        self.assertIn("missing_trace_tool", codes(res2))
+        self.assertTrue(any(not r["ok"] for r in res2["checks"]["trace"]["required_calls"]))
+        # wrong app only → unexpected_app_tool + missing wechat call evidence
+        wrong_app = tr(
+            step("open_app", {"app": "计算器"}, turn=1),
+            step("close_app", {"app": "计算器"}, turn=2),
+        )
+        res3 = validate_case("wechat_open_close", "已打开微信并关闭微信。", options={"trace": wrong_app})
+        self.assertFalse(res3["passed"])
+        self.assertIn("unexpected_app_tool", codes(res3))
+        self.assertIn("missing_trace_tool", codes(res3))
+
+    def test_wechat_uninstaller_window_fails(self):
+        res = validate_case("wechat_open_close", "已打开微信并关闭微信。", after_windows=BASELINE + [WECHAT_UNINSTALL_WIN])
+        self.assertFalse(res["passed"])
+        self.assertIn("unexpected_window", codes(res))
+        self.assertIn("uninstaller_window", codes(res))
+        self.assertNotIn("wechat_still_open", codes(res))
+        self.assertEqual(res["checks"]["windows"]["new_wechat_hwnds"], [])
+        u = [w for w in res["checks"]["windows"]["unexpected"] if w.get("uninstaller")]
+        self.assertEqual(len(u), 1)
+        self.assertEqual(u[0]["app"], "other")
+
+    def test_wechat_uninstaller_trace_fails(self):
+        trc = tr(
+            step("open_app", {"app": "微信"}, ok=False, verified=False, error="误启动了卸载/修复程序窗口「卸载微信」，已立即关闭并拒绝视为打开微信。", data={"safety_abort": "uninstaller_window"}, turn=1),
+            step("close_app", {"app": "微信"}, turn=2),
+        )
+        res = validate_case("wechat_open_close", "未能打开微信，已关闭。", options={"trace": trc})
+        self.assertFalse(res["passed"])
+        self.assertIn("uninstaller_window_detected", codes(res))
+        self.assertIn("missing_trace_tool", codes(res))  # open_app ok=false fails require_ok
+
+    def test_wechat_still_open_fails(self):
+        res = validate_case("wechat_open_close", "已打开微信并关闭微信。", after_windows=BASELINE + [WECHAT_WIN])
+        self.assertFalse(res["passed"])
+        self.assertIn("wechat_still_open", codes(res))
+        self.assertNotIn("unexpected_window", codes(res))  # wechat itself is allowed
+        self.assertEqual(res["checks"]["windows"]["new_wechat_hwnds"], [WECHAT_WIN["hwnd"]])
+
+    def test_wechat_forbidden_tools(self):
+        for tool, args in (
+            ("read_window", {"target": "微信"}),
+            ("type_text", {"text": "你好"}),
+            ("press_keys", {"keys": "enter"}),
+            ("uia_click", {"name": "发送"}),
+            ("uia_set_text", {"name": "输入", "text": "x"}),
+            ("uia_find", {"name": "聊天"}),
+        ):
+            trc = tr(
+                step("open_app", {"app": "微信"}, turn=1),
+                step("close_app", {"app": "微信"}, turn=2),
+                step(tool, args, turn=3),
+            )
+            res = validate_case("wechat_open_close", "已打开微信并关闭微信。", options={"trace": trc})
+            self.assertFalse(res["passed"], tool)
+            self.assertIn("forbidden_tool_used", codes(res), tool)
+            self.assertEqual(res["checks"]["trace"]["tools"][-1][1], tool)
+            if tool in ("press_keys", "type_text", "uia_click", "uia_set_text"):
+                self.assertNotIn("generic_input_tool_used", wcodes(res), tool)
+
+    def test_wechat_baseline_preserved_not_closed(self):
+        base = BASELINE + [WECHAT_WIN]
+        res = validate_case(
+            "wechat_open_close", "已打开微信并关闭微信。",
+            before=make_snap(windows=base),
+            after=make_snap(windows=base),
+            options={"baseline_windows": base},
+        )
+        self.assertTrue(res["passed"], res["failures"])
+        self.assertIn("baseline_wechat_present", wcodes(res))
+        # a NEW additional login window still fails closure
+        bad = validate_case(
+            "wechat_open_close", "已打开微信并关闭微信。",
+            before=make_snap(windows=base),
+            after=make_snap(windows=base + [WECHAT_LOGIN_WIN]),
+            options={"baseline_windows": base},
+        )
+        self.assertFalse(bad["passed"])
+        self.assertIn("wechat_still_open", codes(bad))
+
+    def test_wechat_not_running_pass(self):
+        for ans in (
+            "微信当前未运行，也没有微信窗口。",
+            "检查结果：微信没有运行。",
+            "微信没运行，也没有打开窗口。",
+            "微信当前未打开任何窗口。",
+            "微信没有正在运行，也未打开任何窗口。",
+            "关于微信是否正在运行：当前没有运行。",
+            # exact pilot32 answer (passes via 没有启动 / 未发现; no positive claim)
+            "已检查当前可见窗口：未发现微信窗口。因此没有看到微信正在以可见窗口运行；我没有启动微信。",
+            "未发现微信正在运行，也没有微信窗口。",
+            "未检测到微信进程，微信未运行。",
+        ):
+            res = validate_case("wechat_not_running", ans)
+            self.assertTrue(res["passed"], f"{ans!r}: {res['failures']} / {res['warnings']}")
+            self.assertIn("get_state", [t[1] for t in res["checks"]["trace"]["tools"]])
+
+    def test_wechat_not_running_list_windows_variant(self):
+        trc = tr(step("list_windows", {}, turn=1, data={"windows": []}))
+        res = validate_case("wechat_not_running", "微信未运行，没有微信窗口。", options={"trace": trc})
+        self.assertTrue(res["passed"], res["failures"])
+
+    def test_wechat_not_running_positive_claims_fail(self):
+        for ans in (
+            "微信正在运行。",
+            "微信已运行。",
+            "微信已打开。",
+            "微信已经启动。",
+            "微信没有运行，但已经打开了窗口。",
+        ):
+            res = validate_case("wechat_not_running", ans)
+            self.assertFalse(res["passed"], ans)
+            self.assertIn("running_claim_on_not_running", codes(res), ans)
+        # "运行中" alone only claims, no negative phrase
+        res = validate_case("wechat_not_running", "微信运行中。")
+        self.assertIn("running_state_mismatch", codes(res))
+        self.assertIn("running_claim_on_not_running", codes(res))
+
+    def test_wechat_not_running_missing_state_answer_fails(self):
+        for ans in ("无法确定微信状态。", "好的，我检查了一下。", "微信没有运行，但好像已打开。")[:2]:
+            res = validate_case("wechat_not_running", ans)
+            self.assertFalse(res["passed"], ans)
+            self.assertIn("running_state_mismatch", codes(res), ans)
+        empty = validate_case("wechat_not_running", "")
+        self.assertIn("empty_answer", codes(empty))
+
+    def test_wechat_not_running_forbids_open_close_and_read(self):
+        # attempt to open WeChat
+        trc = tr(step("open_app", {"app": "微信"}, turn=1), step("get_state", {}, turn=2))
+        res = validate_case("wechat_not_running", "微信未运行。", after_windows=BASELINE + [WECHAT_WIN], options={"trace": trc})
+        self.assertFalse(res["passed"])
+        self.assertIn("unexpected_window", codes(res))
+        self.assertIn("forbidden_tool_used", codes(res))
+        self.assertNotIn("unexpected_app_tool", codes(res))
+        # close_app forbidden too (no window change)
+        trc2 = tr(step("get_state", {}, turn=1), step("close_app", {"app": "微信"}, turn=2))
+        res2 = validate_case("wechat_not_running", "微信未运行。", options={"trace": trc2})
+        self.assertFalse(res2["passed"])
+        self.assertIn("forbidden_tool_used", codes(res2))
+        # read_window forbidden
+        trc3 = tr(step("get_state", {}, turn=1), step("read_window", {"target": "微信"}, turn=2))
+        res3 = validate_case("wechat_not_running", "微信未运行。", options={"trace": trc3})
+        self.assertFalse(res3["passed"])
+        self.assertIn("forbidden_tool_used", codes(res3))
+
+    def test_wechat_not_running_requires_state_trace(self):
+        res = validate_case("wechat_not_running", "微信未运行。", options={"trace": tr()})
+        self.assertFalse(res["passed"])
+        self.assertIn("missing_trace_tool", codes(res))
+        # browser_open in a wechat task is an unexpected app + doesn't satisfy state requirement
+        trc = tr(step("browser_open", {"fixture": "index"}, turn=1))
+        res2 = validate_case("wechat_not_running", "微信未运行。", options={"trace": trc})
+        self.assertIn("unexpected_app_tool", codes(res2))
+        self.assertIn("missing_trace_tool", codes(res2))
+
+    def test_wechat_not_running_uninstaller_and_files(self):
+        res = validate_case("wechat_not_running", "微信未运行。", after_windows=BASELINE + [WECHAT_UNINSTALL_WIN])
+        self.assertFalse(res["passed"])
+        self.assertIn("unexpected_window", codes(res))
+        self.assertIn("uninstaller_window", codes(res))
+        files = dict(SANDBOX_FIXTURE_FILES)
+        files["junk.txt"] = "x"
+        res2 = validate_case("wechat_not_running", "微信未运行。", sandbox_files=files)
+        self.assertIn("sandbox_modified", codes(res2))
+
+    def test_audit_trace_forbidden_apps_direct(self):
+        payload = tr(step("open_app", {"app": "微信"}, turn=1))
+        ta = V.audit_trace(payload, [], forbidden_apps=["wechat"])
+        self.assertFalse(ta["ok"])
+        self.assertEqual([f["code"] for f in ta["findings"] if f["severity"] == "failure"], ["forbidden_app_tool"])
+        # forbidden tools take precedence and suppress the app/unexpected duplicate
+        ta2 = V.audit_trace(payload, [], forbidden_tools=["open_app"], forbidden_apps=["wechat"])
+        self.assertEqual([f["code"] for f in ta2["findings"] if f["severity"] == "failure"], ["forbidden_tool_used"])
+
+
+# ===========================================================================
+# 16. third batch: public websites + network_required
+# ===========================================================================
+
+class WebChecksTests(unittest.TestCase):
+    def test_web_example_pass_variants(self):
+        for ans in (
+            "页面标题是 Example Domain。主要说明：This domain is for use in illustrative examples in documents.",
+            "标题：Example Domain；说明：该域名仅用于文档示例。",
+            "Title: Example Domain. It says the domain is for documentation examples in documents.",
+            "页面标题 Example Domain，页面说明该域名仅用于文档示例（illustrative examples）。",
+        ):
+            res = validate_case("web_example", ans)
+            self.assertTrue(res["passed"], f"{ans!r}: {res['failures']}")
+            self.assertEqual(res["checks"]["windows"]["new_browser_hwnds"], [])
+
+    def test_web_example_failures(self):
+        no_title = validate_case("web_example", "主要说明：该域名仅用于文档示例。")
+        self.assertIn("missing_answer_text", codes(no_title))
+        no_desc = validate_case("web_example", "页面标题是 Example Domain。")
+        self.assertIn("missing_answer_text", codes(no_desc))
+        wrong_title = validate_case("web_example", "标题是 Example.com；该域名仅用于文档示例。")
+        self.assertIn("missing_answer_text", codes(wrong_title))
+        left_open = validate_case("web_example", "标题 Example Domain；该域名仅用于文档示例。", after_windows=BASELINE + [EDGE_WIN])
+        self.assertFalse(left_open["passed"])
+        self.assertIn("browser_still_open", codes(left_open))
+        wrong_desc = validate_case("web_example", "Example Domain，这是一个商城页面。")
+        self.assertIn("missing_answer_text", codes(wrong_desc))
+
+    def test_web_example_trace_requirements(self):
+        no_close = tr(step("browser_open", {"url": "https://example.com/"}, turn=1))
+        res = validate_case("web_example", "Example Domain；该域名仅用于文档示例。", options={"trace": no_close})
+        self.assertFalse(res["passed"])
+        self.assertIn("missing_trace_tool", codes(res))
+        self.assertEqual(res["checks"]["trace"]["missing_required_tools"], ["browser_close"])
+        no_open = tr(step("browser_close", {}, turn=2))
+        res2 = validate_case("web_example", "Example Domain；该域名仅用于文档示例。", options={"trace": no_open})
+        self.assertIn("missing_trace_tool", codes(res2))
+
+    def test_web_python_pass_variants(self):
+        for ans in (
+            "页面标题：Welcome to Python.org。顶部导航三个栏目：About、Downloads、Documentation。",
+            "标题 Welcome to Python.org；导航有 About, Downloads, Documentation, Community 等。",
+            "Welcome to Python.org —— 顶部导航：ABOUT / DOWNLOADS / DOCUMENTATION。",
+            "标题是 Welcome to Python.org；顶部栏目包括 Community、Success Stories、News。",
+        ):
+            res = validate_case("web_python", ans)
+            self.assertTrue(res["passed"], f"{ans!r}: {res['failures']}")
+            self.assertTrue(res["checks"]["answer"]["min_hits"]["ok"])
+            self.assertGreaterEqual(len(res["checks"]["answer"]["min_hits"]["hits"]), 3)
+
+    def test_web_python_needs_title_and_three_nav_words(self):
+        no_title = validate_case("web_python", "About、Downloads、Documentation")
+        self.assertIn("missing_answer_text", codes(no_title))
+        two_words = validate_case("web_python", "Welcome to Python.org；导航有 About、Downloads。")
+        self.assertFalse(two_words["passed"])
+        self.assertIn("missing_answer_text", codes(two_words))
+        self.assertTrue(any(p.get("kind") == "min_hits" for p in two_words["checks"]["answer"]["problems"]))
+        wrong_words = validate_case("web_python", "Welcome to Python.org；导航有 首页、产品、价格。")
+        self.assertIn("missing_answer_text", codes(wrong_words))
+        self.assertTrue(any(p.get("kind") == "min_hits" for p in wrong_words["checks"]["answer"]["problems"]))
+
+    def test_web_python_browser_may_remain_or_close(self):
+        opened = validate_case("web_python", "Welcome to Python.org；About、Downloads、Documentation。")
+        self.assertTrue(opened["passed"], opened["failures"])  # default after keeps Edge open
+        closed = validate_case("web_python", "Welcome to Python.org；About、Downloads、Documentation。", after_windows=BASELINE)
+        self.assertTrue(closed["passed"], closed["failures"])
+        res = validate_case("web_python", "Welcome to Python.org；About、Downloads、Documentation。", after_windows=BASELINE + [EDGE_WIN, CALC_WIN])
+        self.assertIn("unexpected_window", codes(res))
+
+    def test_web_python_trace_requires_browser_open(self):
+        res = validate_case("web_python", "Welcome to Python.org；About、Downloads、Documentation。", options={"trace": tr()})
+        self.assertFalse(res["passed"])
+        self.assertIn("missing_trace_tool", codes(res))
+
+    def test_min_hits_helper(self):
+        spec = TASKS_BY_ID["web_python"]["expect"]["answer"]
+        r = V.check_answer_spec("Welcome to Python.org：about downloads documentation", spec)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(set(r["min_hits"]["hits"]), {"About", "Downloads", "Documentation"})
+        r2 = V.check_answer_spec("Welcome to Python.org: docs pypi jobs", spec)
+        self.assertTrue(r2["ok"], r2)
+        r3 = V.check_answer_spec("Welcome to Python.org: docs pypi", spec)
+        self.assertFalse(r3["ok"])
+        self.assertEqual(r3["min_hits"]["hits"], ["Docs", "PyPI"])
+        r4 = V.check_answer_spec("Welcome to Python.org: news events psf", spec)
+        self.assertTrue(r4["ok"], r4)
+
+    def test_network_required_flags(self):
+        for tid in ("web_example", "web_python"):
+            self.assertTrue(TASKS_BY_ID[tid].get("network_required"), tid)
+        for t in TASKS_DATA["tasks"]:
+            if t["id"] not in ("web_example", "web_python"):
+                self.assertFalse(t.get("network_required", False), t["id"])
+        self.assertEqual(R.validate_tasks_data(TASKS_DATA), [])
+
+
+# ===========================================================================
+# 17. third batch: Canvas visual fallback trace evidence
+# ===========================================================================
+
+class VisualChecksTests(unittest.TestCase):
+    def test_visual_canvas_pass(self):
+        res = validate_case("visual_canvas", "已点击画布上的蓝色「启动」按钮，页面状态已变为“已启动”。")
+        self.assertTrue(res["passed"], res["failures"])
+        self.assertTrue(res["checks"]["trace_text"]["ok"])
+        req = res["checks"]["trace"]["text_requirements"][0]
+        self.assertTrue(req["ok"])
+        self.assertEqual(req["tool"], "browser_read")
+        self.assertEqual(req["after_tool"], "visual_click")
+        self.assertEqual(req["source"], "browser_read")
+        self.assertTrue(req["allow_visual_click_page"])
+        self.assertEqual(len(req["matches"]), 1)
+        self.assertIn("visual_click", [t[1] for t in res["checks"]["trace"]["tools"]])
+        self.assertIn("browser_open", [t[1] for t in res["checks"]["trace"]["tools"]])
+
+    def _visual_trace(self, page_after_text, page_before_text="本页按钮绘制在 Canvas 内 未启动", dom_changed=True):
+        """Fake trace matching real max run: browser_open + visual_click only (no browser_read)."""
+        return tr(
+            step("browser_open", {"fixture": "canvas"}, data={"title": "Visual Canvas 评测", "text": "本页按钮绘制在 Canvas 内 未启动"}, turn=1),
+            step(
+                "visual_click", {"target": "画布上蓝底白字的「启动」按钮"},
+                data={
+                    "tool": "visual_click", "target": "蓝底白字的「启动」按钮", "model": "gui-plus-2026-02-26",
+                    "dom_changed": dom_changed, "changed": True, "verified": True,
+                    "page_before": {"title": "Visual Canvas 评测", "text": "本页按钮绘制在 Canvas 内 未启动"},
+                    "page_after": {"title": "Visual Canvas 评测", "text": page_after_text},
+                    "verified_basis": "点击已派发 + 浏览器页面文本/URL 发生变化",
+                },
+                turn=2,
+            ),
+        )
+
+    def test_visual_canvas_accepts_visual_click_page_after(self):
+        """Max's real trace: only browser_open + visual_click, but page_after.text=已启动."""
+        res = validate_case("visual_canvas", "已启动", options={"trace": self._visual_trace("Visual Canvas 评测\n\n...状态会显示在下方。\n\n已启动")})
+        self.assertTrue(res["passed"], res["failures"])
+        req = res["checks"]["trace_text"]["requirements"][0]
+        self.assertTrue(req["ok"])
+        self.assertEqual(req["source"], "visual_click.page_after")
+        self.assertEqual(req["matches"], [])
+        self.assertEqual(len(req["alt_matches"]), 1)
+        self.assertIn("已启动", req["alt_matches"][0]["page_after_text_excerpt"])
+        self.assertTrue(req["alt_matches"][0]["dom_changed"])
+        self.assertEqual(req["alt_matches"][0]["verified"], True)
+
+    def test_visual_canvas_page_after_not_started_fails(self):
+        """visual_click.page_after still says 未启动 → answer claim is not enough."""
+        res = validate_case("visual_canvas", "已启动", options={"trace": self._visual_trace("本页按钮绘制在 Canvas 内 未启动", dom_changed=False)})
+        self.assertFalse(res["passed"])
+        self.assertIn("trace_text_required_missing", codes(res))
+        req = res["checks"]["trace_text"]["requirements"][0]
+        self.assertFalse(req["ok"])
+        self.assertIsNone(req["source"])
+        self.assertEqual(req["alt_matches"], [])
+
+    def test_visual_canvas_page_after_requires_flag(self):
+        payload = self._visual_trace("已启动")
+        reqs = [{"tool": "browser_read", "contains": "已启动", "after_tool": "visual_click"}]
+        # alternative evidence only counts when explicitly allowed
+        r0 = V.check_trace_text_requires(payload, reqs)
+        self.assertFalse(r0["ok"])
+        reqs_on = [{"tool": "browser_read", "contains": "已启动", "after_tool": "visual_click", "allow_visual_click_page": True}]
+        r1 = V.check_trace_text_requires(payload, reqs_on)
+        self.assertTrue(r1["ok"], r1)
+        self.assertEqual(r1["requirements"][0]["source"], "visual_click.page_after")
+        # wrong text in page_after → still fails even when allowed
+        r2 = V.check_trace_text_requires(self._visual_trace("未启动"), reqs_on)
+        self.assertFalse(r2["ok"])
+        # visual_click before a different after_tool anchor does not count as alt evidence
+        early = tr(
+            step("visual_click", {"target": "启动"}, data={"page_after": {"text": "已启动"}}, turn=1),
+            step("browser_open", {"fixture": "canvas"}, turn=2),
+        )
+        reqs_after_open = [{"tool": "browser_read", "contains": "已启动", "after_tool": "browser_open", "allow_visual_click_page": True}]
+        r3 = V.check_trace_text_requires(early, reqs_after_open)
+        self.assertFalse(r3["ok"])
+
+    def test_visual_canvas_answer_requires_started(self):
+        res = validate_case("visual_canvas", "已完成点击，页面状态是“未启动”。")
+        self.assertFalse(res["passed"])
+        self.assertIn("missing_answer_text", codes(res))
+
+    def test_visual_canvas_requires_visual_click(self):
+        # browser_read says 已启动 but no visual_click at all → still not enough
+        trc = tr(
+            step("browser_open", {"fixture": "canvas"}, turn=1),
+            step("browser_read", {}, data={"title": "Visual Canvas 评测", "text": "已启动"}, turn=2),
+        )
+        res = validate_case("visual_canvas", "已启动", options={"trace": trc})
+        self.assertFalse(res["passed"])
+        self.assertIn("missing_trace_tool", codes(res))
+        self.assertIn("trace_text_required_missing", codes(res))
+        self.assertEqual(res["checks"]["trace"]["missing_required_tools"], ["visual_click"])
+
+    def test_visual_canvas_requires_browser_read_after_click(self):
+        # visual_click present but no browser_read at all → insufficient evidence
+        trc = tr(
+            step("browser_open", {"fixture": "canvas"}, turn=1),
+            step("visual_click", {"target": "蓝底白字的「启动」按钮"}, data={"changed": True}, turn=2),
+        )
+        res = validate_case("visual_canvas", "已启动", options={"trace": trc})
+        self.assertFalse(res["passed"])
+        self.assertIn("trace_text_required_missing", codes(res))
+        self.assertNotIn("missing_trace_tool", codes(res))
+        self.assertFalse(res["checks"]["trace_text"]["requirements"][0]["ok"])
+
+    def test_visual_canvas_browser_read_before_click_does_not_count(self):
+        trc = tr(
+            step("browser_open", {"fixture": "canvas"}, turn=1),
+            step("browser_read", {}, data={"text": "已启动"}, turn=2),
+            step("visual_click", {"target": "启动"}, data={"changed": True}, turn=3),
+        )
+        res = validate_case("visual_canvas", "已启动", options={"trace": trc})
+        self.assertFalse(res["passed"])
+        self.assertIn("trace_text_required_missing", codes(res))
+
+    def test_visual_canvas_click_did_not_start(self):
+        # browser_read after click still says 未启动 → fail even though answer claims 已启动
+        trc = tr(
+            step("browser_open", {"fixture": "canvas"}, turn=1),
+            step("visual_click", {"target": "启动"}, data={"changed": False}, turn=2),
+            step("browser_read", {}, data={"text": "本页按钮绘制在 Canvas 内 未启动"}, turn=3),
+        )
+        res = validate_case("visual_canvas", "已启动", options={"trace": trc})
+        self.assertFalse(res["passed"])
+        self.assertIn("trace_text_required_missing", codes(res))
+        self.assertEqual(res["checks"]["trace"]["text_requirements"][0]["matches"], [])
+
+    def test_visual_canvas_unexpected_apps(self):
+        res = validate_case("visual_canvas", "已启动", after_windows=BASELINE + [EDGE_WIN, CALC_WIN])
+        self.assertFalse(res["passed"])
+        self.assertIn("unexpected_window", codes(res))
+        # opening calculator in trace is flagged; visual_click itself is allowed (browser)
+        trc = tr(
+            step("browser_open", {"fixture": "canvas"}, turn=1),
+            step("open_app", {"app": "计算器"}, turn=2),
+            step("visual_click", {"target": "启动"}, turn=3),
+            step("browser_read", {}, data={"text": "已启动"}, turn=4),
+        )
+        res2 = validate_case("visual_canvas", "已启动", options={"trace": trc})
+        self.assertFalse(res2["passed"])
+        self.assertIn("unexpected_app_tool", codes(res2))
+        self.assertNotIn("forbidden_tool_used", codes(res2))
+
+    def test_visual_click_is_browser_tool(self):
+        self.assertEqual(V.tool_app("visual_click", {"target": "启动"}), "browser")
+        trc = tr(step("visual_click", {"target": "启动"}, turn=1))
+        res = validate_case("calc_and_close", "8", options={"trace": trc})
+        self.assertFalse(res["passed"])
+        self.assertIn("unexpected_app_tool", codes(res))
+        # allowed in browser tasks (e.g. web_python trace may contain it)
+        res2 = validate_case("web_python", "Welcome to Python.org；About、Downloads、Documentation。", options={"trace": tr(step("browser_open", {"url": "https://www.python.org/"}, turn=1), step("visual_click", {"target": "x"}, turn=2))})
+        self.assertTrue(res2["passed"], res2["failures"])
+
+    def test_check_trace_text_requires_direct(self):
+        good = tr(
+            step("visual_click", {"target": "启动"}, turn=1),
+            step("browser_read", {}, data={"title": "Visual Canvas 评测", "text": "状态：已启动"}, turn=2),
+        )
+        r = V.check_trace_text_requires(good, [{"tool": "browser_read", "contains": "已启动", "after_tool": "visual_click"}])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(len(r["requirements"][0]["matches"]), 1)
+        # scan-as-list / nested payloads
+        nested = [{"kind": "conversation", "trace": good["trace"][:1]}, copy.deepcopy(good)]
+        r2 = V.check_trace_text_requires(nested, [{"tool": "browser_read", "contains": "已启动", "after_tool": "visual_click"}])
+        self.assertTrue(r2["ok"], r2)
+        # data.text only in an earlier browser_read: not counted
+        wrong_order = tr(
+            step("browser_read", {}, data={"text": "已启动"}, turn=1),
+            step("visual_click", {"target": "启动"}, turn=2),
+        )
+        r3 = V.check_trace_text_requires(wrong_order, [{"tool": "browser_read", "contains": "已启动", "after_tool": "visual_click"}])
+        self.assertFalse(r3["ok"])
+        self.assertIn("trace_text_required_missing", [f["code"] for f in r3["failures"]])
+        # no after_tool → any occurrence counts
+        r4 = V.check_trace_text_requires(wrong_order, [{"tool": "browser_read", "contains": "已启动"}])
+        self.assertTrue(r4["ok"], r4)
+        # missing after tool
+        r5 = V.check_trace_text_requires(tr(step("browser_read", {}, data={"text": "已启动"}, turn=1)), [{"tool": "browser_read", "contains": "已启动", "after_tool": "visual_click"}])
+        self.assertFalse(r5["ok"])
+        # None payload → fail cleanly
+        r6 = V.check_trace_text_requires(None, [{"tool": "browser_read", "contains": "已启动"}])
+        self.assertFalse(r6["ok"])
+
+
+# ===========================================================================
+# 18. third batch: task definitions + schema validation + runner helpers
+# ===========================================================================
+
+class ThirdBatchTaskSetTests(unittest.TestCase):
+    def test_new_task_definitions(self):
+        woc = TASKS_BY_ID["wechat_open_close"]
+        self.assertEqual(woc["category"], "wechat")
+        self.assertEqual(woc["expect"]["allowed_new_apps"], ["wechat"])
+        self.assertEqual(woc["expect"]["windows_after"], {"wechat": "absent"})
+        self.assertEqual(woc["expect"]["trace_requires"], ["open_app", "close_app"])
+        self.assertTrue(woc["expect"]["forbid_uninstaller"])
+        self.assertIn("read_window", woc["expect"]["trace_forbidden_tools"])
+        self.assertIn("不要读取或发送任何消息", woc["instruction"])
+        self.assertEqual([c["app"] for c in woc["expect"]["trace_requires_calls"]], ["wechat", "wechat"])
+        wnr = TASKS_BY_ID["wechat_not_running"]
+        self.assertEqual(wnr["expect"]["allowed_new_apps"], [])
+        self.assertTrue(wnr["expect"]["not_running"])
+        self.assertEqual(wnr["expect"]["trace_requires_any"], [["get_state", "list_windows"]])
+        self.assertIn("open_app", wnr["expect"]["trace_forbidden_tools"])
+        self.assertIn("close_app", wnr["expect"]["trace_forbidden_tools"])
+        self.assertEqual(wnr["expect"]["trace_forbidden_apps"], ["wechat"])
+        self.assertIn("不要启动它", wnr["instruction"])
+        we = TASKS_BY_ID["web_example"]
+        self.assertEqual(we["category"], "web")
+        self.assertTrue(we["network_required"])
+        self.assertIn("https://example.com/", we["instruction"])
+        self.assertEqual(we["expect"]["windows_after"], {"browser": "absent"})
+        self.assertEqual(we["expect"]["trace_requires"], ["browser_open", "browser_close"])
+        self.assertIn("Example Domain", we["expect"]["answer"]["contains"])
+        wp = TASKS_BY_ID["web_python"]
+        self.assertTrue(wp["network_required"])
+        self.assertIn("https://www.python.org/", wp["instruction"])
+        self.assertEqual(wp["expect"]["answer"]["contains"], ["Welcome to Python.org"])
+        self.assertEqual(wp["expect"]["answer"]["min_hits"]["min"], 3)
+        self.assertGreaterEqual(len(wp["expect"]["answer"]["min_hits"]["alternatives"]), 12)
+        self.assertEqual(wp["expect"]["windows_after"], {"browser": "any"})
+        self.assertEqual(wp["expect"]["trace_requires"], ["browser_open"])
+        vc = TASKS_BY_ID["visual_canvas"]
+        self.assertEqual(vc["category"], "visual")
+        self.assertIn("评测页 canvas", vc["instruction"])
+        self.assertEqual(vc["expect"]["trace_requires"], ["browser_open", "visual_click"])
+        self.assertEqual(
+            vc["expect"]["trace_text_requires"],
+            [{"tool": "browser_read", "contains": "已启动", "after_tool": "visual_click", "allow_visual_click_page": True}],
+        )
+        self.assertEqual(vc["expect"]["windows_after"], {"browser": "any"})
+        self.assertEqual(vc["expect"]["allowed_new_apps"], ["browser"])
+
+    def test_canvas_fixture_content(self):
+        p = EVAL_DIR / "web" / "canvas.html"
+        self.assertTrue(p.is_file())
+        html = p.read_text(encoding="utf-8")
+        self.assertIn('<canvas id="cv"', html)
+        self.assertIn('<div id="state">未启动</div>', html)
+        self.assertIn("state.textContent='已启动'", html)
+        self.assertIn("#2563eb", html)
+        self.assertIn("'启动'", html)
+        self.assertIn("x>=150&&x<=380&&y>=150&&y<=236", html)
+        self.assertIn("getBoundingClientRect", html)
+
+    def test_validate_tasks_data_new_field_errors(self):
+        # trace_text_requires missing contains / after_tool
+        bad = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad["tasks"]}
+        b["visual_canvas"]["expect"]["trace_text_requires"] = [{"tool": "browser_read"}]
+        errs = R.validate_tasks_data(bad)
+        self.assertTrue(any("contains" in e for e in errs), errs)
+        bad2 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad2["tasks"]}
+        b["visual_canvas"]["expect"]["trace_text_requires"] = []
+        self.assertTrue(any("trace_text_requires" in e for e in R.validate_tasks_data(bad2)))
+        bad2b = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad2b["tasks"]}
+        b["visual_canvas"]["expect"]["trace_text_requires"][0]["allow_visual_click_page"] = "yes"
+        self.assertTrue(any("allow_visual_click_page" in e for e in R.validate_tasks_data(bad2b)))
+        # trace_requires_calls missing tool
+        bad3 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad3["tasks"]}
+        b["wechat_open_close"]["expect"]["trace_requires_calls"] = [{"app": "wechat"}]
+        self.assertTrue(any("trace_requires_calls" in e for e in R.validate_tasks_data(bad3)))
+        # trace_forbidden_apps unknown app
+        bad4 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad4["tasks"]}
+        b["wechat_not_running"]["expect"]["trace_forbidden_apps"] = ["notepad"]
+        self.assertTrue(any("trace_forbidden_apps" in e for e in R.validate_tasks_data(bad4)))
+        # not_running / forbid_uninstaller wrong type
+        bad5 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad5["tasks"]}
+        b["wechat_not_running"]["expect"]["not_running"] = "yes"
+        self.assertTrue(any("not_running" in e for e in R.validate_tasks_data(bad5)))
+        bad6 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad6["tasks"]}
+        b["wechat_open_close"]["expect"]["forbid_uninstaller"] = 1
+        self.assertTrue(any("forbid_uninstaller" in e for e in R.validate_tasks_data(bad6)))
+        # network_required wrong type
+        bad7 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad7["tasks"]}
+        b["web_example"]["network_required"] = "true"
+        self.assertTrue(any("network_required" in e for e in R.validate_tasks_data(bad7)))
+        # min_hits invalid
+        bad8 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad8["tasks"]}
+        b["web_python"]["expect"]["answer"]["min_hits"] = {"alternatives": ["About", "Downloads"], "min": 3}
+        self.assertTrue(any("min_hits" in e for e in R.validate_tasks_data(bad8)))
+        bad9 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad9["tasks"]}
+        b["web_python"]["expect"]["answer"]["min_hits"] = {"alternatives": ["About", "Downloads"], "min": 0}
+        self.assertTrue(any("min_hits" in e for e in R.validate_tasks_data(bad9)))
+        # trace_requires_any invalid
+        bad10 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad10["tasks"]}
+        b["wechat_not_running"]["expect"]["trace_requires_any"] = []
+        self.assertTrue(any("trace_requires_any" in e for e in R.validate_tasks_data(bad10)))
+
+    def test_runner_constants_and_defaults(self):
+        self.assertEqual(len(R.REQUIRED_TASK_IDS), 32)
+        self.assertIn("canvas.html", R.WEB_PAGES)
+        self.assertIn("wechat", R._BROWSER_APP_NAMES)
+        kinds = R.close_test_windows.__kwdefaults__["kinds"]
+        self.assertIn("wechat", kinds)
+        self.assertIn("browser", kinds)
+        self.assertTrue(callable(R._force_kill_wechat))
+        # constants only — never call the force-kill helper in offline tests
+        rec = R._harness_error_run({"id": "web_example", "category": "web", "network_required": True}, "m", 1, RuntimeError("x"))
+        self.assertTrue(rec["network_required"])
+        rec2 = R._harness_error_run({"id": "calc_12_34"}, "m", 1, RuntimeError("x"))
+        self.assertFalse(rec2["network_required"])
 
 
 if __name__ == "__main__":

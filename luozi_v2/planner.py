@@ -81,7 +81,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "browser_open",
-        "args": {"fixture": "index|profile|modal|notice|product（本地评测页）", "url": "可选外部 URL；fixture 与 url 二选一"},
+        "args": {"fixture": "index|profile|modal|notice|product|canvas（本地评测页）", "url": "可选外部 URL；fixture 与 url 二选一"},
         "desc": "用真实 Edge 浏览器打开/导航页面（本地评测页 fixture 或外部 URL），返回页面结构化信息；不截图、不点坐标。",
     },
     {
@@ -108,6 +108,11 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "browser_close",
         "args": {},
         "desc": "关闭本次任务启动的浏览器；任务要求关闭浏览器或清理时用；不会关闭用户自己的其它应用。",
+    },
+    {
+        "name": "visual_click",
+        "args": {"target": "目标控件的清晰视觉描述，如“蓝底白字的「启动」按钮”"},
+        "desc": "视觉坐标兜底：仅当控件不在 DOM/UIA（例如 Canvas 自绘按钮）时使用；截屏→视觉模型定位→真实鼠标点击。点击后必须用 browser_read/observe 验证业务状态；不要用它点普通 DOM 按钮。",
     },
     {
         "name": "read_window",
@@ -183,11 +188,17 @@ def build_system_prompt() -> str:
         "任务里给出沙盒路径时逐字使用；write_text 新建文件；已存在文件要覆盖必须显式 overwrite=true；"
         "append_text 追加；rename_path 改名；delete_path 是软删除（移到 .trash），仅当用户明确要求删除时使用；"
         "做完写/改/删后读回或核对结果再 finish。\n"
-        "8. 浏览器：本地评测页用 `browser_open {\"fixture\":\"index|profile|modal|notice|product\"}` 打开；"
+        "8. 浏览器：本地评测页用 `browser_open {\"fixture\":\"index|profile|modal|notice|product|canvas\"}` 打开；"
         "外部网址才用 `{\"url\":...}`。页面可操作元素会出现在观察的“当前浏览器页面”里（inputs/selects/checkboxes/buttons/links 都带 selector）；"
         "用 browser_fill / browser_select / browser_click 操作这些 selector，点击后看最新页面文本再决定；"
         "遇到 Cookie/弹窗提示先按页面提示点击（如 #accept）再看正文；任务要求关闭浏览器时用 browser_close，"
         "不要关闭用户自己的其它浏览器窗口。\n"
+        "8b. 公网网站直接用 `browser_open {\"url\":\"https://...\"}`（如 example.com、python.org），读取页面文本后如实回答；要求关闭时用 browser_close。\n"
+        "8c. 仅当页面控件没有 DOM selector（例如评测页 `canvas` 的 Canvas 自绘按钮）时，才用 `visual_click {\"target\":\"蓝底白字的「启动」按钮\"}`；"
+        "点击后必须调用 `browser_read` 确认页面状态文本（如 `已启动`），再 finish。不要把视觉兜底用于普通有 selector 的按钮。\n"
+        "8d. 微信只做确定性窗口开关：打开用 `open_app {\"app\":\"微信\"}`；关闭用 `close_app {\"app\":\"微信\"}`（必要时 force=true）；"
+        "不要读取或发送任何聊天消息，不要做其它微信操作。任务只问“微信是否运行/是否有窗口”时，只用 get_state/list_windows 看窗口标题，"
+        "绝对不要用 open_app 去“检查”；没运行就如实回答未运行，不要启动它。如果 open_app 返回误启动卸载程序已关闭之类的错误，必须诚实说明失败，不能声称已打开。\n"
         "9. 多轮会话：如果用户任务上方有【之前轮次】，说明是同一会话的后续指令；窗口/计算器/资源管理器/浏览器状态可能延续，"
         "“再/然后/关闭它/再进入”等要结合之前轮次和当前观察；不要重复已经完成的步骤，除非用户明确要求。\n"
         "10. 信息不足（例如只说“帮我算一下”没说算式）必须 ask_user 请用户补充，绝不猜测数字/内容；"

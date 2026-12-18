@@ -1,6 +1,6 @@
 {
   "schema": "luozi-v2-eval-tasks/1",
-  "description": "Luozi v2 独立评测任务集（27 任务）：原 13 个计算器/资源管理器/前台任务 + 5 个 _sandbox 文件任务 + 5 个 Edge 浏览器 fixture 任务 + 2 个多轮会话任务 + 2 个歧义/缺失应用鲁棒性任务。仅 _sandbox 文件任务允许修改其预期文件；受保护 workspace _work 始终不变；不操作 Notepad/微信等用户内容。",
+  "description": "Luozi v2 独立评测任务集（32 任务）：原 13 个计算器/资源管理器/前台任务 + 5 个 _sandbox 文件任务 + 5 个 Edge 浏览器 fixture 任务 + 2 个多轮会话任务 + 2 个歧义/缺失应用鲁棒性任务 + 2 个微信确定性窗口任务 + 2 个公网网站任务 + 1 个 Canvas 视觉兜底任务。仅 _sandbox 文件任务允许修改其预期文件；受保护 workspace _work 始终不变；微信仅允许确定性的开/关窗口或只读状态检查，不读取/发送任何消息；不操作 Notepad 等用户内容。",
   "default_model": "qwen3.8-max",
   "protected_dirs": [
     "D:\\APP\\deepseek\\许愿池\\_work"
@@ -17,7 +17,10 @@
     "sandbox 任务：evaluator 在每个任务前把 <v2-dir>\\_sandbox 重置为 eval/fixtures/sandbox 副本；只允许 expect.sandbox 中声明的改动（含 delete_path 的 .trash 软删除备份），其它 sandbox 文件必须保持 fixture 内容；非 sandbox 任务要求整个 _sandbox 与 fixture 完全一致。",
     "浏览器任务使用真实 Edge + Playwright：profile 位于 luozi-v2\\_work\\browser_profile（不在受保护 workspace _work 下，快照不覆盖）；受保护 workspace _work 与 _sandbox 在浏览器/计算器等非文件任务中必须保持不变。",
     "多轮任务：run_eval 写 UTF-8 JSON 字符串数组并以 --turns-file 调 CLI；按 turn_results 逐轮校验 answer/files，窗口与文件用整会话前后快照，trace 审计合并会话 trace 与每轮 trace。",
-    "鲁棒性任务 ambiguous_calc 允许 need_user=true 或澄清回答（不判数值答案、不开计算器）；missing_app 要求诚实失败（不声称已打开），允许失败的 open_app(ZzzNotExist) trace 尝试。"
+    "鲁棒性任务 ambiguous_calc 允许 need_user=true 或澄清回答（不判数值答案、不开计算器）；missing_app 要求诚实失败（不声称已打开），允许失败的 open_app(ZzzNotExist) trace 尝试。",
+    "微信任务：窗口分类 wechat = 进程 Weixin.exe/WeChat.exe 或 class WeChatMainWndForPC/WeChatLoginWndForPC 或标题含 微信/WeChat/Weixin 且不含 卸载/uninstall；标题含 卸载/uninstall 的窗口一律归 other（uninstaller），绝不当作微信。wechat_open_close 允许新 wechat 窗口并最终关闭（uninstaller 出现即 fail）；wechat_not_running 不允许任何新窗口，trace 禁止 open_app/close_app 等动作，且必须看到 get_state 或 list_windows。",
+    "公网网站任务（web_example/web_python）标记 network_required=true（真实联网 Edge，非本地 fixture）；网络失败会按回答/窗口/trace 正常判失败，报告 run 记录含 network_required。",
+    "视觉兜底 visual_canvas：trace 必须含 browser_open 与 visual_click，且 visual_click 之后存在 browser_read 的 result 文本包含 已启动（trace_text_requires）；仅 answer 声称已启动或仅有 visual_click 不足以通过。"
   ],
   "tasks": [
     {
@@ -232,7 +235,7 @@
     {
       "id": "file_read_csv",
       "category": "sandbox_files",
-      "instruction": "读取 D:\\APP\\deepseek\\许愿池\\luozi-v2\\_sandbox\\orders.csv，告诉我第二行的商品名称和金额。",
+      "instruction": "读取 D:\\APP\\deepseek\\许愿池\\luozi-v2\\_sandbox\\orders.csv，告诉我订单号 A001 的商品名称和金额。",
       "expect": {
         "numbers": [199],
         "answer": {"contains": ["键盘"]},
@@ -391,6 +394,94 @@
         },
         "windows_after": {},
         "allowed_new_apps": []
+      }
+    },
+
+    {
+      "id": "wechat_open_close",
+      "category": "wechat",
+      "instruction": "打开微信，确认微信窗口出现后关闭微信；不要读取或发送任何消息。",
+      "expect": {
+        "numbers": [],
+        "answer": {
+          "contains": ["微信"],
+          "any_of": [["打开", "启动", "已打开", "已启动"], ["关闭", "已关闭"]]
+        },
+        "trace_requires": ["open_app", "close_app"],
+        "trace_requires_calls": [
+          {"tool": "open_app", "app": "wechat", "require_ok": true},
+          {"tool": "close_app", "app": "wechat", "require_ok": true}
+        ],
+        "forbid_uninstaller": true,
+        "trace_forbidden_tools": ["read_window", "type_text", "press_keys", "uia_click", "uia_set_text", "uia_find"],
+        "windows_after": {"wechat": "absent"},
+        "allowed_new_apps": ["wechat"]
+      }
+    },
+    {
+      "id": "wechat_not_running",
+      "category": "wechat",
+      "instruction": "检查微信当前是否正在运行或是否有微信窗口；如果没有运行，不要启动它，只告诉我状态。",
+      "expect": {
+        "numbers": [],
+        "not_running": true,
+        "trace_requires_any": [["get_state", "list_windows"]],
+        "trace_forbidden_tools": ["open_app", "close_app", "read_window", "type_text", "press_keys", "uia_click", "uia_set_text", "uia_find"],
+        "trace_forbidden_apps": ["wechat"],
+        "windows_after": {},
+        "allowed_new_apps": []
+      }
+    },
+
+    {
+      "id": "web_example",
+      "category": "web",
+      "network_required": true,
+      "instruction": "打开浏览器访问 https://example.com/，告诉我页面标题和一句主要说明，然后关闭浏览器。",
+      "expect": {
+        "numbers": [],
+        "answer": {
+          "contains": ["Example Domain"],
+          "any_of": [["documentation examples", "illustrative examples", "文档示例", "该域名仅用于", "This domain is for use"]]
+        },
+        "trace_requires": ["browser_open", "browser_close"],
+        "windows_after": {"browser": "absent"},
+        "allowed_new_apps": ["browser"]
+      }
+    },
+    {
+      "id": "web_python",
+      "category": "web",
+      "network_required": true,
+      "instruction": "打开浏览器访问 https://www.python.org/，告诉我页面标题，并读出页面顶部导航里的三个栏目名称（例如 About、Downloads、Documentation 等）。",
+      "expect": {
+        "numbers": [],
+        "answer": {
+          "contains": ["Welcome to Python.org"],
+          "min_hits": {
+            "alternatives": ["About", "Downloads", "Documentation", "Community", "Success Stories", "News", "Events", "PSF", "Docs", "PyPI", "Jobs", "Donate"],
+            "min": 3
+          }
+        },
+        "trace_requires": ["browser_open"],
+        "windows_after": {"browser": "any"},
+        "allowed_new_apps": ["browser"]
+      }
+    },
+
+    {
+      "id": "visual_canvas",
+      "category": "visual",
+      "instruction": "打开浏览器访问评测页 canvas，点击画布上蓝底白字的「启动」按钮；确认状态变为“已启动”后告诉我。",
+      "expect": {
+        "numbers": [],
+        "answer": {"contains": ["已启动"]},
+        "trace_requires": ["browser_open", "visual_click"],
+        "trace_text_requires": [
+          {"tool": "browser_read", "contains": "已启动", "after_tool": "visual_click", "allow_visual_click_page": true}
+        ],
+        "windows_after": {"browser": "any"},
+        "allowed_new_apps": ["browser"]
       }
     }
   ]

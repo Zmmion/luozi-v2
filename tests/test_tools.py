@@ -489,7 +489,7 @@ class ToolContractTests(unittest.TestCase):
         self.assertTrue(callable(self.tb.observe))
         self.assertTrue(callable(self.tb.cleanup))
         self.assertIsNone(self.tb.trace_dir)
-        # exactly the documented 28 tools are registered (13 core + 5 sandbox + 6 browser + visual_click + wechat_enter + wechat_open_chat + desktop_click)
+        # exactly the documented 31 tools are registered (13 core + 5 sandbox + 9 browser + visual_click + wechat_enter + wechat_open_chat + desktop_click)
         self.assertEqual(
             set(T.TOOL_NAMES),
             {
@@ -511,6 +511,9 @@ class ToolContractTests(unittest.TestCase):
                 "browser_select",
                 "browser_click",
                 "browser_close",
+                "browser_new_window",
+                "browser_maximize",
+                "browser_pages",
                 "visual_click",
                 "wechat_enter",
                 "wechat_open_chat",
@@ -524,7 +527,7 @@ class ToolContractTests(unittest.TestCase):
             },
         )
         self.assertEqual(set(T._TOOL_HANDLERS), set(T.TOOL_NAMES))
-        self.assertEqual(len(T.TOOL_NAMES), 28)
+        self.assertEqual(len(T.TOOL_NAMES), 31)
         # the default sandbox root is <luozi-v2>/_sandbox (resolved)
         self.assertEqual(self.tb._sandbox_root, (ROOT / "_sandbox").resolve())
 
@@ -579,8 +582,8 @@ class ToolContractTests(unittest.TestCase):
             ("calculator_compute", {"expression": "9" * 200}),
             ("calculator_compute", {"expression": "1+2", "keep_open": "maybe"}),
             ("open_app", {"app": "不存在的应用"}),
-            ("open_app", {"app": "记事本"}),
-            ("open_app", {"app": "notepad.exe"}),
+            ("open_app", {"app": "ZzzNotepadNotInstalled"}),
+            ("open_app", {"app": "ZzzNoSuchApp.exe"}),
             ("open_app", {"app": ""}),
             ("open_app", {"app": 123}),
             ("close_app", {"app": "notepad.exe"}),

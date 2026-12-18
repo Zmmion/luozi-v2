@@ -123,6 +123,14 @@ luozi-v2/
 - **`desktop_click`**：任意窗口视觉定位（`gui-plus-2026-02-26` 默认，回退 `qwen3-vl-plus`）+真实鼠标点击；不再限于浏览器 Canvas；`window` 可指定微信等标题；`verified` 仅表示点击已派发，需观察验证。
 - **实测**：`wechat_open_chat` 丹 5.6s / 电赛小组 5.7s / 联赛小组 6.8s；天才小组不存在（实际搜一搜“联赛小组”）→ verified=false；CLI E2E 电赛小组 9.33s、丹 9.92s；desktop_click 2.4s；390 tests OK。未测消息发送/复杂微信操作；截图不写盘，VLM 只返回聊天标题等结果。
 
+## 3.5 浏览器会话架构 + 通用应用启动（2026-12-19 凌晨；无额外结果验证层）
+
+- **BrowserTools worker**：常驻 daemon `luozi-v2-browser`；Playwright 同步 API 只在 worker 线程；公开方法（execute/open/read/fill/click/observe/close/is_live/...）任意线程转发；修复语音每任务新线程导致 `browser_read` 线程亲和报错；close 后可复用；atexit 清理。
+- **活动页/多窗口**：前台 Edge 窗口标题解析→匹配 `context.pages` 的 title/url（Ctrl+N 新页约 1.2s 进入，不匹配时短等 ≤1.4s）；`browser_read/observe` 读活动页；新增 `browser_new_window`（window.open popup 真实新顶层窗口）、`browser_maximize`（SW_MAXIMIZE）、`browser_pages`；TOOL_NAMES=31。
+- **通用应用启动**：`app_launcher.py` 解析开始菜单/桌面/任务栏快捷方式、App Paths、PATH（排除卸载/修复）；`open_app` 未命中计算器/explorer/微信时走通用启动 + 新窗口等待；夸克 1.3s / CLI 5.19s。
+- **实测**：跨线程回归 OK；5 连浏览器任务（打开→放大→新窗口→搜索冒险王→点开第二个）**5/5 PASS，38.94s**；Quark 保持打开；405 tests OK。
+- **未做**：不加额外结果验证层/assert；通用动作仍可能假成功；`打开浏览器` 前台是其它浏览器时可能操作它；32 任务全量未重跑；无 UI/TTS。
+
 ## 4. 模型选择分析
 
 ### 4.1 本网关实测可用的候选

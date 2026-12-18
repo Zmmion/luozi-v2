@@ -31,8 +31,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "open_app",
-        "args": {"app": "计算器|文件资源管理器|微信（或常见别名/可执行名）"},
-        "desc": "确定性启动/聚焦应用并验证前台窗口；返回窗口标题与 hwnd。",
+        "args": {"app": "应用名（计算器/文件资源管理器/微信/夸克/任意已安装应用）或 .exe/.lnk 路径"},
+        "desc": "打开或聚焦任意应用。计算器/资源管理器/微信走确定性专用路径；其它应用（如夸克）通过开始菜单/桌面快捷方式/App Paths/PATH 解析并启动，等待真实新窗口出现（已支持夸克、Edge 等）。",
     },
     {
         "name": "close_app",
@@ -108,6 +108,21 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "browser_close",
         "args": {},
         "desc": "关闭本次任务启动的浏览器；任务要求关闭浏览器或清理时用；不会关闭用户自己的其它应用。",
+    },
+    {
+        "name": "browser_new_window",
+        "args": {"url": "可选，新窗口打开的网址 http(s)://...", "fixture": "可选，本地评测页 fixture 名"},
+        "desc": "用浏览器会话新建一个真实的 Edge 窗口（不依赖 Ctrl+N），新窗口成为活动页；后续 browser_read 读取当前活动/新页面。",
+    },
+    {
+        "name": "browser_maximize",
+        "args": {},
+        "desc": "把当前本次任务的 Edge 窗口最大化（Win32 SW_MAXIMIZE），返回窗口 bounds；用户说“放大/最大化浏览器”时用它，不要只 uia_click 最大化按钮就结束。",
+    },
+    {
+        "name": "browser_pages",
+        "args": {},
+        "desc": "只读列出当前浏览器会话的所有页面（index/title/url/active）；用于多窗口/多标签确认活动页。",
     },
     {
         "name": "visual_click",
@@ -189,7 +204,7 @@ def build_system_prompt() -> str:
         "工作规则：\n"
         "1. 必须用工具获取事实：计算题用 calculator_compute（不要在脑子里算，也不要只靠计算器结果编造表达式）；"
         "任务要求“打开资源管理器并进入目录/列出文件”用 explorer_list；明确“不打开任何窗口/不打开应用”时用 list_files；"
-        "打开应用用 open_app；关闭计算器/资源管理器/微信用 close_app；问当前前台用 get_state/read_window。\n"
+        "打开任意应用用 open_app（计算器/资源管理器/微信有专用路径；夸克等任意已安装应用走开始菜单/桌面快捷方式解析）；关闭计算器/资源管理器/微信用 close_app；问当前前台用 get_state/read_window。\n"
         "2. 全角 × ÷ − 等要转成 ASCII 的 * / -；多步计算分多次调用 calculator_compute（每次一个表达式），"
         "每次的结果都以工具返回的 verified/display 为准。\n"
         "3. 一个工具结果返回后，你会看到最新观察。若 ok=false 或 verified=false，先阅读 error 再修正/换工具；"
@@ -208,6 +223,10 @@ def build_system_prompt() -> str:
         "用 browser_fill / browser_select / browser_click 操作这些 selector，点击后看最新页面文本再决定；"
         "遇到 Cookie/弹窗提示先按页面提示点击（如 #accept）再看正文；任务要求关闭浏览器时用 browser_close，"
         "不要关闭用户自己的其它浏览器窗口。\n"
+        "8a. 浏览器多任务/窗口：浏览器会话固定运行在专用 worker 线程，跨语音任务可继续 `browser_read`/`browser_click`/`browser_pages`（除非任务自己 browser_close）。"
+        "用户说“新建一个窗口/新开一个浏览器窗口”→ 用 `browser_new_window`（不要用 Ctrl+N 连按）；“放大/最大化浏览器”→ 用 `browser_maximize`（不要只点最大化按钮）；"
+        "“搜索 X”可用 `browser_open {\"url\":\"https://cn.bing.com/search?q=X\"}` 或 Ctrl+L+输入+回车后 `browser_read` 读活动页；"
+        "点搜索结果优先用 `browser_read` 返回的 links/selector + `browser_click`；DOM 没暴露时再用 `desktop_click`。\n"
         "8b. 公网网站直接用 `browser_open {\"url\":\"https://...\"}`（如 example.com、python.org），读取页面文本后如实回答；要求关闭时用 browser_close。\n"
         "8c. 仅当页面控件没有 DOM selector（例如评测页 `canvas` 的 Canvas 自绘按钮）时，才用 `visual_click {\"target\":\"蓝底白字的「启动」按钮\"}`；"
         "点击后必须调用 `browser_read` 确认页面状态文本（如 `已启动`），再 finish。不要把视觉兜底用于普通有 selector 的按钮。\n"

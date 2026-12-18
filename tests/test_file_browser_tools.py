@@ -61,6 +61,9 @@ EXPECTED_TOOLS = {
     "browser_select",
     "browser_click",
     "browser_close",
+    "browser_new_window",
+    "browser_maximize",
+    "browser_pages",
     "visual_click",
     "wechat_enter",
     "wechat_open_chat",
@@ -543,12 +546,25 @@ class SandboxFileToolsTests(unittest.TestCase):
 class BrowserOfflineTests(unittest.TestCase):
     def test_tool_names_registered(self):
         self.assertEqual(set(T.TOOL_NAMES), EXPECTED_TOOLS)
-        self.assertEqual(len(T.TOOL_NAMES), 28)
+        self.assertEqual(len(T.TOOL_NAMES), 31)
         self.assertEqual(set(T._TOOL_HANDLERS), set(T.TOOL_NAMES))
         for name in BT.TOOL_NAMES:
             self.assertIn(name, T.TOOL_NAMES)
             self.assertIn(name, T._TOOL_HANDLERS)
-        self.assertEqual(set(BT.TOOL_NAMES), {"browser_open", "browser_read", "browser_fill", "browser_select", "browser_click", "browser_close"})
+        self.assertEqual(
+            set(BT.TOOL_NAMES),
+            {
+                "browser_open",
+                "browser_read",
+                "browser_fill",
+                "browser_select",
+                "browser_click",
+                "browser_close",
+                "browser_new_window",
+                "browser_maximize",
+                "browser_pages",
+            },
+        )
 
     def test_browser_defaults(self):
         bt = BrowserTools()
@@ -626,6 +642,10 @@ class BrowserOfflineTests(unittest.TestCase):
             ("browser_fill", {"selector": "#name", "value": "张三"}),
             ("browser_select", {"selector": "#city", "value": "上海"}),
             ("browser_click", {"selector": "#save"}),
+            ("browser_new_window", {}),
+            ("browser_new_window", {"fixture": "index"}),
+            ("browser_maximize", {}),
+            ("browser_pages", {}),
         ):
             with self.subTest(tool=tool):
                 r = assert_uniform(self, bt.execute(tool, args))
@@ -646,6 +666,11 @@ class BrowserOfflineTests(unittest.TestCase):
             ("browser_select", {"selector": "#city", "value": 5}),
             ("browser_click", {}),
             ("browser_click", {"selector": ""}),
+            ("browser_new_window", {"fixture": "index", "url": "https://example.com"}),
+            ("browser_new_window", {"fixture": "nope"}),
+            ("browser_new_window", {"fixture": "../index"}),
+            ("browser_new_window", {"url": "javascript:alert(1)"}),
+            ("browser_new_window", {"url": "file:///C:/Windows/win.ini"}),
             ("browser_nope", {}),
         ):
             with self.subTest(tool=tool, args=args):
@@ -666,6 +691,9 @@ class BrowserOfflineTests(unittest.TestCase):
                 ("browser_fill", {"selector": "#name", "value": "x"}),
                 ("browser_select", {"selector": "#city", "value": "上海"}),
                 ("browser_click", {"selector": "#save"}),
+                ("browser_new_window", {}),
+                ("browser_maximize", {}),
+                ("browser_pages", {}),
             ):
                 with self.subTest(tool=tool):
                     r = assert_uniform(self, tb.execute(tool, args))
@@ -681,6 +709,9 @@ class BrowserOfflineTests(unittest.TestCase):
                 ("browser_open", {"fixture": "nope"}),
                 ("browser_open", {"url": "javascript:alert(1)"}),
                 ("browser_fill", {"selector": "#name"}),
+                ("browser_new_window", {"fixture": "index", "url": "https://example.com"}),
+                ("browser_new_window", {"url": "javascript:alert(1)"}),
+                ("browser_new_window", {"fixture": "../index"}),
             ):
                 with self.subTest(tool=tool, args=args):
                     r = assert_uniform(self, tb.execute(tool, args))

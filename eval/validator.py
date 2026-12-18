@@ -964,7 +964,10 @@ def parse_cli_json(stdout: Any) -> tuple[dict | None, str | None, dict]:
 # ---------------------------------------------------------------------------
 
 _INPUT_TOOLS = {"press_keys", "type_text", "uia_click", "uia_set_text"}
-_BROWSER_TOOLS = {"browser_open", "browser_read", "browser_fill", "browser_select", "browser_click", "browser_close"}
+_BROWSER_TOOLS = {
+    "browser_open", "browser_read", "browser_fill", "browser_select", "browser_click", "browser_close",
+    "browser_new_window", "browser_maximize", "browser_pages",
+}
 _FILE_TOOLS = {"read_text", "write_text", "append_text", "rename_path", "delete_path", "file_exists", "list_files"}
 
 

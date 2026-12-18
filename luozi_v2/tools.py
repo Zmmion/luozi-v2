@@ -90,6 +90,9 @@ TOOL_NAMES: tuple[str, ...] = (
     "browser_select",
     "browser_click",
     "browser_close",
+    "browser_new_window",
+    "browser_maximize",
+    "browser_pages",
     "visual_click",
     "wechat_enter",
     "wechat_open_chat",
@@ -121,6 +124,9 @@ _TOOL_HANDLERS: dict[str, str] = {
     "browser_select": "_tool_browser_select",
     "browser_click": "_tool_browser_click",
     "browser_close": "_tool_browser_close",
+    "browser_new_window": "_tool_browser_new_window",
+    "browser_maximize": "_tool_browser_maximize",
+    "browser_pages": "_tool_browser_pages",
     "visual_click": "_tool_visual_click",
     "wechat_enter": "_tool_wechat_enter",
     "wechat_open_chat": "_tool_wechat_open_chat",
@@ -1622,8 +1628,19 @@ class ToolBox:
     # ----------------------------------------------------------- tool: apps
 
     def _tool_open_app(self, args: dict) -> dict:
-        key = normalize_app(args.get("app"))
         timeout = _get_int(args, "timeout", 12, 1, 60)
+        raw_app = args.get("app")
+        try:
+            key = normalize_app(raw_app)
+        except ToolArgError:
+            # Not one of the deterministic apps (计算器/资源管理器/微信):
+            # resolve arbitrary apps via Start Menu/Desktop shortcuts, App Paths
+            # or PATH (e.g. 夸克), launch and wait for a real new window.
+            from .app_launcher import launch_generic_app
+
+            name = raw_app.strip() if isinstance(raw_app, str) else ""
+            result = launch_generic_app(name, timeout=float(timeout))
+            return _result(result["ok"], result["verified"], result["summary"], result["data"], result["error"])
         result = self._open_app(key, timeout=float(timeout))
         return _result(result["ok"], result["verified"], result["summary"], result["data"], result["error"])
 
@@ -2377,6 +2394,15 @@ class ToolBox:
 
     def _tool_browser_close(self, args: dict) -> dict:
         return self._browser.execute("browser_close", args)
+
+    def _tool_browser_new_window(self, args: dict) -> dict:
+        return self._browser.execute("browser_new_window", args)
+
+    def _tool_browser_maximize(self, args: dict) -> dict:
+        return self._browser.execute("browser_maximize", args)
+
+    def _tool_browser_pages(self, args: dict) -> dict:
+        return self._browser.execute("browser_pages", args)
 
     # -------------------------------------------------- tool: visual fallback
 

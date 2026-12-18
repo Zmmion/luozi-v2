@@ -59,6 +59,25 @@
   - CLI E2E（qwen3.8-flash，1 步 `wechat_open_chat`）：`打开电赛小组的聊天框。` PASS 9.33s；`打开丹的聊天框。` PASS 9.92s；`点击联赛小组。` PASS（54.3s，因当时先遇到搜索遮罩/多窗口旧状态，后续已加 Escape/选窗恢复，正常应 1 步）；`点击天才小组的聊天框。` 如实失败（`天才小组`不存在）。
   - 离线全量 **390 tests OK（21 skipped）**；本轮未重跑 32 任务评测（新增能力不改变旧任务验收；微信类仅真实操作测试）；**本轮没有发送任何消息**，发送能力/复杂微信操作未系统验证。
 
+### 0.8 浏览器会话架构 + 通用应用启动（2026-12-19 凌晨；按用户要求不做额外结果验证）
+
+用户追踪 21:35–21:38 的 7 条真实轨迹（打开浏览器/放大浏览器/新建一个窗口/点击/搜索冒险王/点开第二个/打开夸克）后，明确只做“浏览器会话架构 + 通用应用启动”，**不做额外结果验证层**。
+
+**已确认根因**：语音前厅每个任务在**新 daemon 线程**跑 Orchestrator；Playwright 同步 API 线程亲和 → 任务2 `browser_read` 报“浏览器会话只能在启动它的线程中操作”；且只跟踪最初 page，Ctrl+N 新窗口/后续活动页不可见；`open_app` 只支持 3 个应用，夸克只能视觉点桌面图标且失败。
+
+**改动**（未新增 assert/二次确认层，finish 门控不变）：
+- `browser_tools.py`：BrowserTools 改为常驻 worker 线程 façade；任意线程可 `browser_open/read/fill/click/observe/close`；活动页按“前台 Edge 标题→page.title/url”匹配，Ctrl+N 延迟短等 ≤1.4s；启动清理旧 tab 留 1 页。
+- 新工具：`browser_new_window {url?|fixture?}`（`window.open` 真实新顶层窗口，非 tab）、`browser_maximize {}`（SW_MAXIMIZE，返回 bounds/zoomed/screen）、`browser_pages {}`；TOOL_NAMES 28→31；evaluator `_BROWSER_TOOLS` 同步。
+- `app_launcher.py`：任意应用解析（快捷方式/桌面/App Paths/PATH，排除卸载/修复）；`open_app` 未命中 3 个特例时走通用解析+启动+等真实新窗口；`tests/test_app_launcher.py` 7 tests。
+
+**真实证据（clean Edge；Quark 先关闭）**：
+- agent 真实回归：跨线程 Thread A `browser_open`→Thread B `read/fill/click/read`→Thread C close/cleanup 全 OK（worker ident 不变）；`browser_new_window` 0.74s（2 窗口/2 页，新页 active）；`browser_maximize` 0.48s（1823×1455→2582×1550，zoomed=True）；Ctrl+N 0.82s 读到新页；Ctrl+L→Bing 1.40s 读到结果页；旧 browser+visual real 9/9 OK。
+- **用户原 5 连任务（`--turns-file` 同进程、clean Edge）**：`打开浏览器` 8.42s → `放大浏览器` 4.3s（browser_maximize，2582×1550）→ `新建一个窗口` 4.22s（browser_new_window，2 窗口/2 页）→ `搜索冒险王` 9.81s（browser_open Bing 结果页）→ `点开第二个` 12.17s（browser_read links → browser_click，落到 `https://easegame.cn/games/adventure-king/`）→ **5/5 成功，总 38.94s**。对比 21:35–21:38 同类 7 任务 3 失败/假成功、总约 166s。
+- 夸克：`open_app {"app":"夸克"}` 解析到开始菜单 `夸克.lnk`，1.3s 出现 `新标签页 - 夸克`；CLI `打开夸克。` 5.19s，success，退出后保持打开；`ZzzNoSuchApp`/`卸载夸克` 不启动。
+- 离线全量 **405 tests OK（25 skipped）**；本轮未重跑 32 任务全量（旧任务未受影响；evaluator 新工具名已补）。
+
+**明确未做/风险**：没有新增结果验证层；`browser_click`/`desktop_click`/`press_keys` 仍是派发即 verified；`browser_maximize` 有 zoomed/bounds 自身返回、`browser_new_window` 有窗口数/页面信息，但这些是工具基本反馈，不是新验收层；通用动作仍可能假成功。另：测试 `open_app notepad.exe` 曾拉起 Notepad（恢复了原有 `*新建 文本文档.txt`，未输入/未关闭；测试用例已改为不存在的 app）；`打开浏览器` 在前台是夸克等其它浏览器时可能操作该应用而非 Edge。
+
 ## 0. 扩展评测（27 任务，2026-12-18 16:00 左右，最终结果）
 
 ### 0.1 总览

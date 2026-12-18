@@ -1,0 +1,2 @@
+{"ts": "2026-12-18T15:46:22.867", "tool": "open_app", "args": {"app": "计算器"}, "ok": true, "verified": true, "summary": "已启动计算器并验证前台窗口「计算器」（hwnd=7144468）", "error": null, "elapsed_ms": 505}
+{"ts": "2026-12-18T15:46:26.632", "tool": "calculator_compute", "args": {"expression": "12+34", "keep_open": true}, "ok": true, "verified": true, "summary": "计算器计算 12+34：显示 46，与期望 46 一致（已核验）", "error": null, "elapsed_ms": 788}

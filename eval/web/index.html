@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Luozi v2 评测商城</title>
+<style>body{font-family:Segoe UI,Microsoft YaHei,sans-serif;max-width:820px;margin:40px auto;line-height:1.6}h1{color:#2563eb}.card{border:1px solid #ddd;border-radius:10px;padding:16px;margin:12px 0}input,select,button{padding:8px 10px;margin:4px;font-size:15px}button{cursor:pointer}#results li{margin:6px 0}</style></head>
+<body><h1>Luozi v2 评测商城</h1>
+<p>这是本地评测用的静态网页（真实 Edge 浏览器 + Playwright DOM 操作）。</p>
+<div class="card"><input id="search" placeholder="搜索商品" aria-label="搜索商品"><button id="searchBtn" type="button">搜索</button><ul id="results"></ul></div>
+<div class="card"><a id="profileLink" href="profile.html">个人资料</a> · <a id="modalLink" href="modal.html">公告</a> · <a id="noticeLink" href="notice.html">维护通知</a></div>
+<script>
+function doSearch(){
+  var q=document.getElementById('search').value.trim(); var ul=document.getElementById('results'); ul.innerHTML='';
+  var items=[]; var lq=q.toLowerCase();
+  if(lq.indexOf('luozi')>=0){items.push('Luozi v2 工具优先架构');}
+  if(q.indexOf('键盘')>=0){items.push('<a id="keyboardLink" href="product.html">机械键盘</a>');}
+  if(q.indexOf('鼠标')>=0){items.push('无线鼠标');}
+  if(!items.length){items.push('未找到相关商品');}
+  items.forEach(function(t){var li=document.createElement('li');li.className='result';li.innerHTML=t;ul.appendChild(li);});
+}
+document.getElementById('searchBtn').addEventListener('click',doSearch);
+document.getElementById('search').addEventListener('keydown',function(e){if(e.key==='Enter'){doSearch();}});
+</script></body></html>

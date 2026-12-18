@@ -489,7 +489,7 @@ class ToolContractTests(unittest.TestCase):
         self.assertTrue(callable(self.tb.observe))
         self.assertTrue(callable(self.tb.cleanup))
         self.assertIsNone(self.tb.trace_dir)
-        # exactly the documented 13 tools are registered
+        # exactly the documented 24 tools are registered (13 core + 5 sandbox + 6 browser)
         self.assertEqual(
             set(T.TOOL_NAMES),
             {
@@ -500,6 +500,17 @@ class ToolContractTests(unittest.TestCase):
                 "calculator_compute",
                 "explorer_list",
                 "list_files",
+                "read_text",
+                "write_text",
+                "append_text",
+                "rename_path",
+                "delete_path",
+                "browser_open",
+                "browser_read",
+                "browser_fill",
+                "browser_select",
+                "browser_click",
+                "browser_close",
                 "read_window",
                 "press_keys",
                 "type_text",
@@ -509,7 +520,9 @@ class ToolContractTests(unittest.TestCase):
             },
         )
         self.assertEqual(set(T._TOOL_HANDLERS), set(T.TOOL_NAMES))
-        self.assertEqual(len(T.TOOL_NAMES), 13)
+        self.assertEqual(len(T.TOOL_NAMES), 24)
+        # the default sandbox root is <luozi-v2>/_sandbox (resolved)
+        self.assertEqual(self.tb._sandbox_root, (ROOT / "_sandbox").resolve())
 
     def test_unknown_tool_is_uniform_error(self):
         r = assert_uniform(self, self.tb.execute("definitely_not_a_tool", {"x": 1}))

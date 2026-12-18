@@ -36,6 +36,7 @@ from __future__ import annotations
 import ast
 import atexit
 import datetime as _dt
+import hashlib
 import json
 import math
 import os
@@ -48,6 +49,7 @@ from pathlib import Path
 from typing import Any, Iterable, Sequence
 
 from . import _winhelp as W
+from .browser_tools import BrowserTools
 
 DEFAULT_MAX_CHARS = 3000
 MAX_MAX_CHARS = 20000
@@ -55,6 +57,12 @@ UIA_READ_TIMEOUT = 6.0
 EXPLORER_UI_MAX_CHARS = 40000
 MAX_EXPRESSION_CHARS = 120
 MAX_TYPE_TEXT_CHARS = 4000
+SANDBOX_ENV = "LUOZI_V2_SANDBOX"
+TRASH_DIR_NAME = ".trash"
+MAX_SANDBOX_TEXT_CHARS = 500_000
+DEFAULT_READ_MAX_CHARS = 20_000
+MAX_READ_MAX_CHARS = 200_000
+OBSERVE_BROWSER_TEXT_LIMIT = 1200
 
 TOOL_NAMES: tuple[str, ...] = (
     "get_state",
@@ -64,6 +72,17 @@ TOOL_NAMES: tuple[str, ...] = (
     "calculator_compute",
     "explorer_list",
     "list_files",
+    "read_text",
+    "write_text",
+    "append_text",
+    "rename_path",
+    "delete_path",
+    "browser_open",
+    "browser_read",
+    "browser_fill",
+    "browser_select",
+    "browser_click",
+    "browser_close",
     "read_window",
     "press_keys",
     "type_text",
@@ -80,6 +99,17 @@ _TOOL_HANDLERS: dict[str, str] = {
     "calculator_compute": "_tool_calculator_compute",
     "explorer_list": "_tool_explorer_list",
     "list_files": "_tool_list_files",
+    "read_text": "_tool_read_text",
+    "write_text": "_tool_write_text",
+    "append_text": "_tool_append_text",
+    "rename_path": "_tool_rename_path",
+    "delete_path": "_tool_delete_path",
+    "browser_open": "_tool_browser_open",
+    "browser_read": "_tool_browser_read",
+    "browser_fill": "_tool_browser_fill",
+    "browser_select": "_tool_browser_select",
+    "browser_click": "_tool_browser_click",
+    "browser_close": "_tool_browser_close",
     "read_window": "_tool_read_window",
     "press_keys": "_tool_press_keys",
     "type_text": "_tool_type_text",
@@ -652,6 +682,91 @@ def _scan_directory(path: str, extension: str | None) -> list[str]:
     return names
 
 
+# ---------------------------------------------------------------------------
+# file sandbox helpers (all sandbox tools are confined to ``_sandbox``)
+# ---------------------------------------------------------------------------
+
+
+def _path_is_within(path_resolved: str, root_resolved: str) -> bool:
+    """True when ``path_resolved`` is the root or below it (case-insensitive on Windows)."""
+
+    try:
+        return os.path.commonpath(
+            [os.path.normcase(path_resolved), os.path.normcase(root_resolved)]
+        ) == os.path.normcase(root_resolved)
+    except ValueError:
+        return False
+
+
+def _resolve_sandbox_root(sandbox_root: Any = None) -> Path:
+    """Resolve the sandbox root (constructor argument > env > ``<v2>/_sandbox``)."""
+
+    raw = sandbox_root if sandbox_root not in (None, "") else (os.environ.get(SANDBOX_ENV) or "")
+    if raw not in (None, ""):
+        root = Path(str(raw)).expanduser()
+    else:
+        root = Path(__file__).resolve().parent.parent / "_sandbox"
+    try:
+        root = root.resolve()
+    except (OSError, RuntimeError) as exc:
+        raise ToolArgError(f"无法解析沙盒目录 {raw!r}：{exc}") from exc
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ToolArgError(f"无法创建沙盒目录 {root}：{exc}") from exc
+    if not root.is_dir():
+        raise ToolArgError(f"沙盒根路径不是目录：{root}")
+    return root
+
+
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _fingerprint(path: Path) -> dict:
+    """Content fingerprint used to verify rename/soft-delete preserved the data."""
+
+    if path.is_dir():
+        files: list[dict] = []
+        for dirpath, dirnames, filenames in os.walk(str(path)):
+            dirnames.sort()
+            filenames.sort()
+            for filename in filenames:
+                child = Path(dirpath) / filename
+                try:
+                    rel = os.path.relpath(str(child), str(path)).replace("\\", "/")
+                    files.append({"rel": rel, "size": child.stat().st_size, "sha256": _file_sha256(child)})
+                except OSError as exc:
+                    files.append({"rel": filename, "error": str(exc)})
+                if len(files) > 5000:
+                    break
+            if len(files) > 5000:
+                break
+        return {"kind": "dir", "files": files}
+    return {"kind": "file", "size": path.stat().st_size, "sha256": _file_sha256(path)}
+
+
+def _read_exact_text(path: Path) -> str:
+    """Read UTF-8 text without newline translation (round-trips what write_text wrote)."""
+
+    with open(path, "r", encoding="utf-8", newline="") as handle:
+        return handle.read()
+
+
+def _write_exact_text(path: Path, text: str) -> None:
+    """Write UTF-8 text without newline translation (``\\n`` is stored verbatim)."""
+
+    with open(path, "w", encoding="utf-8", newline="") as handle:
+        handle.write(text)
+
+
 def _resolve_wechat_launch() -> tuple[str, str] | None:
     """Locate a WeChat executable or Start Menu shortcut (``("exe"|"lnk", path)``)."""
 
@@ -774,7 +889,7 @@ def _cleanup_at_exit() -> None:
         return
     for box in boxes:
         try:
-            if box.owned_hwnds:
+            if box.owned_hwnds or box._has_browser_activity():
                 box.cleanup()
         except BaseException:  # noqa: BLE001 - never raise during interpreter shutdown
             pass
@@ -803,9 +918,13 @@ class ToolBox:
     ``owned_hwnds`` holds every window this instance launched or adopted
     (calculator / explorer / wechat).  ``cleanup()`` only ever closes those
     owned windows; it never touches unrelated applications (DSH, Notepad, ...).
+    It also closes the Playwright/Edge browser session started by this
+    instance.  File sandbox tools (``read_text`` / ``write_text`` /
+    ``append_text`` / ``rename_path`` / ``delete_path``) are confined to
+    ``sandbox_root`` (default ``<v2>/_sandbox``; env ``LUOZI_V2_SANDBOX``).
     """
 
-    def __init__(self, *, trace_dir: Any = None) -> None:
+    def __init__(self, *, trace_dir: Any = None, sandbox_root: Any = None) -> None:
         self.trace_dir: Path | None = None
         if trace_dir not in (None, ""):
             try:
@@ -814,9 +933,17 @@ class ToolBox:
                 self.trace_dir = None
         self.owned_hwnds: set[int] = set()
         self._owned_apps: dict[int, str] = {}
+        self._sandbox_root: Path = _resolve_sandbox_root(sandbox_root)
+        self._browser = BrowserTools()
         self._lock = threading.RLock()
         self._trace_lock = threading.Lock()
         _register_atexit(self)
+
+    def _has_browser_activity(self) -> bool:
+        try:
+            return bool(self._browser.has_activity())
+        except Exception:
+            return False
 
     # ------------------------------------------------------------------ API
 
@@ -899,8 +1026,11 @@ class ToolBox:
             limit = DEFAULT_MAX_CHARS
         with self._lock:
             state = self._collect_state(limit)
+            browser = self._browser.observe(max_text=OBSERVE_BROWSER_TEXT_LIMIT)
         summary = self._state_summary(state)
-        return {
+        if isinstance(browser, dict) and (browser.get("title") or browser.get("url")):
+            summary += f"；当前浏览器页面：{browser.get('title') or browser.get('url')}"
+        observation = {
             "ok": True,
             "summary": summary,
             "foreground": state["foreground"],
@@ -911,13 +1041,18 @@ class ToolBox:
             "max_chars": limit,
             "ts": time.time(),
         }
+        if browser is not None:
+            observation["browser"] = browser
+        return observation
 
     def cleanup(self, apps: list[str] | None = None) -> dict:
-        """Close windows owned by this instance (calculator / explorer / wechat).
+        """Close windows owned by this instance and the browser it started.
 
         Only hwnds recorded in ``owned_hwnds`` are eligible - pre-existing user
         windows and unrelated apps are never closed.  ``apps=None`` cleans all
         owned app types; otherwise only the listed ones (aliases accepted).
+        The Playwright/Edge browser session owned by this ToolBox (if any) is
+        always closed and verified to have no Edge process left behind.
         """
 
         started = time.perf_counter()
@@ -925,6 +1060,13 @@ class ToolBox:
             if apps is not None and (not isinstance(apps, (list, tuple, set))):
                 raise ToolArgError("apps 必须是应用名列表或 null")
             with self._lock:
+                browser_result: dict | None = None
+                try:
+                    if self._browser.is_live() or self._browser.has_residual():
+                        browser_result = self._browser.close()
+                except Exception as exc:  # noqa: BLE001
+                    message = f"关闭浏览器失败：{type(exc).__name__}: {exc}"
+                    browser_result = _result(False, False, message, {}, message)
                 self._prune_owned()
                 keys: list[str] = []
                 if apps is None:
@@ -952,16 +1094,35 @@ class ToolBox:
                     per_app[key] = {"ok": bool(result["ok"]), "closed": closed, "remaining": remaining}
                     all_closed.extend(closed)
                     all_remaining.extend(remaining)
-                verified = len(all_remaining) == 0
+                browser_ok = True if browser_result is None else bool(browser_result.get("ok"))
+                verified = len(all_remaining) == 0 and browser_ok
                 data = {"apps": keys, "closed": all_closed, "remaining": all_remaining, "results": per_app}
+                if browser_result is not None:
+                    bdata = browser_result.get("data") if isinstance(browser_result.get("data"), dict) else {}
+                    data["browser"] = {
+                        "ok": bool(browser_result.get("ok")),
+                        "closed": bool(bdata.get("closed", browser_ok)),
+                        "remaining_edge_pids": list(bdata.get("remaining_edge_pids") or []),
+                        "summary": str(browser_result.get("summary") or ""),
+                    }
                 if verified:
                     if all_closed:
                         summary = f"已清理本实例拥有的窗口 {len(all_closed)} 个（hwnd={', '.join(str(c['hwnd']) for c in all_closed)}）；无残留"
                     else:
                         summary = "没有需要清理的本实例窗口（未关闭任何其它窗口）"
+                    if browser_result is not None:
+                        summary += "；浏览器已关闭，无本实例 Edge 残留"
                     result = _result(True, True, summary, data)
                 else:
-                    message = f"清理后仍有 {len(all_remaining)} 个本实例窗口残留（hwnd={', '.join(str(c['hwnd']) for c in all_remaining)}）"
+                    problems: list[str] = []
+                    if all_remaining:
+                        problems.append(
+                            f"仍有 {len(all_remaining)} 个本实例窗口残留（hwnd={', '.join(str(c['hwnd']) for c in all_remaining)}）"
+                        )
+                    if not browser_ok:
+                        detail = str(browser_result.get("error") or "") if browser_result else ""
+                        problems.append("浏览器关闭未通过验证" + (f"：{detail}" if detail else ""))
+                    message = "清理后" + "；".join(problems) if problems else "清理未通过验证"
                     result = _result(False, False, message, data, message)
         except ToolArgError as exc:
             message = f"参数错误：{exc}"
@@ -1305,7 +1466,13 @@ class ToolBox:
             "uia_ok": state["uia_ok"],
             "uia_error": state["uia_error"],
         }
-        return _result(True, verified, self._state_summary(state), data)
+        summary = self._state_summary(state)
+        browser = self._browser.observe(max_text=OBSERVE_BROWSER_TEXT_LIMIT)
+        if browser is not None:
+            data["browser"] = browser
+            if browser.get("title") or browser.get("url"):
+                summary += f"；当前浏览器页面：{browser.get('title') or browser.get('url')}"
+        return _result(True, verified, summary, data)
 
     def _tool_list_windows(self, args: dict) -> dict:
         windows = W.list_windows()
@@ -1789,6 +1956,323 @@ class ToolBox:
         summary = f"目录 {path} 下有 {len(files)} 个{extension or '文件'}" + (f"：{preview}" if preview else "")
         return _result(True, True, summary, data)
 
+    # ---------------------------------------------------- tool: file sandbox
+
+    def _sandbox_path(self, raw: Any, *, key: str = "path", allow_root: bool = False) -> Path:
+        """Resolve ``raw`` to a canonical path strictly inside this toolbox's sandbox.
+
+        Rejects: non-strings, relative paths, any ``..`` segment, absolute paths
+        outside the root, the root itself (for file operations), and symlinks
+        whose real target escapes the sandbox.  Returns the resolved target path
+        (``os.path.realpath``) so all filesystem operations act on the checked
+        location.
+        """
+
+        root = self._sandbox_root
+        if not isinstance(raw, str):
+            raise ToolArgError(f"缺少必填参数 {key}（沙盒内的绝对路径字符串）")
+        text = raw.strip()
+        if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+            text = text[1:-1].strip()
+        if not text:
+            raise ToolArgError(f"参数 {key} 不能为空")
+        if len(text) > 1024:
+            raise ToolArgError(f"参数 {key} 过长（最多 1024 字符）")
+        if "\x00" in text:
+            raise ToolArgError(f"参数 {key} 含非法字符")
+        if not os.path.isabs(text):
+            raise ToolArgError(f"{key} 必须是沙盒内的绝对路径：{raw!r}（沙盒根：{root}）")
+        if any(part == ".." for part in re.split(r"[\\/]+", text)):
+            raise ToolArgError(f"路径越界：{key} 不允许包含 '..'（只允许沙盒 {root} 内的路径）")
+        try:
+            candidate = os.path.abspath(text)
+            resolved = os.path.realpath(candidate)
+        except (OSError, ValueError) as exc:
+            raise ToolArgError(f"路径无效：{raw!r}（{exc}）") from exc
+        root_res = str(root)
+        if not _path_is_within(resolved, root_res):
+            raise ToolArgError(f"路径越界：只允许操作沙盒目录 {root} 内的路径，拒绝 {raw!r}")
+        target = Path(resolved)
+        if not allow_root and os.path.normcase(resolved) == os.path.normcase(root_res):
+            raise ToolArgError(f"{key} 不能是沙盒根目录 {root} 本身，必须是其中的文件")
+        return target
+
+    def _tool_read_text(self, args: dict) -> dict:
+        path = self._sandbox_path(args.get("path"), key="path")
+        limit = _get_int(args, "max_chars", DEFAULT_READ_MAX_CHARS, 1, MAX_READ_MAX_CHARS)
+        if not os.path.lexists(str(path)):
+            message = f"文件不存在：{path}"
+            return _result(False, False, message, {"path": str(path), "text": "", "chars": 0}, message)
+        if not path.is_file():
+            message = f"路径不是普通文件（可能是目录）：{path}"
+            return _result(False, False, message, {"path": str(path), "text": "", "chars": 0}, message)
+        try:
+            raw_bytes = path.read_bytes()
+        except OSError as exc:
+            message = f"读取文件失败：{path}（{exc}）"
+            return _result(False, False, message, {"path": str(path), "text": "", "chars": 0}, message)
+        try:
+            full_text = raw_bytes.decode("utf-8")
+            lossy = False
+        except UnicodeDecodeError:
+            full_text = raw_bytes.decode("utf-8", errors="replace")
+            lossy = True
+        truncated = len(full_text) > limit
+        text = full_text[:limit] if truncated else full_text
+        data = {
+            "path": str(path),
+            "text": text,
+            "chars": len(text),
+            "total_chars": len(full_text),
+            "truncated": bool(truncated),
+            "encoding": "utf-8",
+            "lossy": bool(lossy),
+        }
+        summary = f"已读取沙盒文件 {path}：共 {len(full_text)} 字" + (
+            f"，按 max_chars 返回前 {len(text)} 字" if truncated else ""
+        ) + ("（文件含非 UTF-8 字节，已替换显示）" if lossy else "")
+        return _result(True, True, summary, data)
+
+    def _tool_write_text(self, args: dict) -> dict:
+        if "text" not in args or args.get("text") is None:
+            raise ToolArgError("缺少必填参数 text（要写入的完整文本）")
+        text = args.get("text")
+        if not isinstance(text, str):
+            raise ToolArgError("text 必须是字符串")
+        if len(text) > MAX_SANDBOX_TEXT_CHARS:
+            raise ToolArgError(f"text 过长（最多 {MAX_SANDBOX_TEXT_CHARS} 个字符）")
+        overwrite = _get_bool(args, "overwrite", False)
+        path = self._sandbox_path(args.get("path"), key="path")
+        if path.is_dir():
+            message = f"目标路径是目录，不能写入：{path}"
+            return _result(False, False, message, {"path": str(path)}, message)
+        existed = os.path.lexists(str(path))
+        if existed and not overwrite:
+            message = f"文件已存在：{path}；如确需覆盖，请显式传入 overwrite=true（本次未修改文件）"
+            return _result(
+                False,
+                False,
+                message,
+                {"path": str(path), "exists": True, "created": False, "overwrote": False, "exists_guard": True},
+                message,
+            )
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _write_exact_text(path, text)
+            readback = _read_exact_text(path)
+        except (OSError, UnicodeError) as exc:
+            message = f"写入文件失败：{path}（{exc}）"
+            return _result(False, False, message, {"path": str(path), "verified_content": False}, message)
+        verified_content = bool(readback == text)
+        file_bytes = len(readback.encode("utf-8"))
+        data = {
+            "path": str(path),
+            "bytes": file_bytes,
+            "chars": len(readback),
+            "verified_content": bool(verified_content),
+            "created": bool(not existed),
+            "overwrote": bool(existed),
+        }
+        if not verified_content:
+            message = f"写入后回读内容与写入不一致：{path}"
+            return _result(False, False, message, data, message)
+        summary = (
+            f"已{'覆盖写入' if existed else '新建并写入'}沙盒文件 {path}（{file_bytes} 字节）；"
+            "回读内容与写入完全一致（已核验）"
+        )
+        return _result(True, True, summary, data)
+
+    def _tool_append_text(self, args: dict) -> dict:
+        if "text" not in args or args.get("text") is None:
+            raise ToolArgError("缺少必填参数 text（要追加的文本）")
+        text = args.get("text")
+        if not isinstance(text, str):
+            raise ToolArgError("text 必须是字符串")
+        if len(text) > MAX_SANDBOX_TEXT_CHARS:
+            raise ToolArgError(f"text 过长（最多 {MAX_SANDBOX_TEXT_CHARS} 个字符）")
+        path = self._sandbox_path(args.get("path"), key="path")
+        if path.is_dir():
+            message = f"目标路径是目录，不能追加：{path}"
+            return _result(False, False, message, {"path": str(path), "text": "", "bytes": 0}, message)
+        existed = os.path.lexists(str(path))
+        existing = ""
+        if existed:
+            try:
+                existing = _read_exact_text(path)
+            except UnicodeDecodeError:
+                message = f"现有文件不是有效的 UTF-8 文本，拒绝追加以免损坏：{path}"
+                return _result(False, False, message, {"path": str(path), "text": "", "bytes": 0}, message)
+            except OSError as exc:
+                message = f"读取现有文件失败：{path}（{exc}）"
+                return _result(False, False, message, {"path": str(path), "text": "", "bytes": 0}, message)
+        addition = text
+        newline_before = False
+        newline_after = False
+        if existing and not existing.endswith(("\n", "\r")):
+            addition = "\n" + addition
+            newline_before = True
+        if addition and not addition.endswith("\n"):
+            addition = addition + "\n"
+            newline_after = True
+        new_text = existing + addition
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _write_exact_text(path, new_text)
+            readback = _read_exact_text(path)
+        except (OSError, UnicodeError) as exc:
+            message = f"追加写入失败：{path}（{exc}）"
+            return _result(False, False, message, {"path": str(path), "text": "", "bytes": 0}, message)
+        verified_content = bool(readback == new_text)
+        file_bytes = len(readback.encode("utf-8"))
+        data = {
+            "path": str(path),
+            "bytes": file_bytes,
+            "text": readback,
+            "chars": len(readback),
+            "appended": addition,
+            "created": bool(not existed),
+            "normalized_newline": bool(newline_before or newline_after),
+            "verified_content": bool(verified_content),
+        }
+        if not verified_content:
+            message = f"追加后回读内容与期望不一致：{path}"
+            return _result(False, False, message, data, message)
+        summary = (
+            f"已向沙盒文件 {path} 追加 {len(addition)} 个字符（现共 {len(readback)} 字/{file_bytes} 字节"
+            + ("，已按需补齐换行" if data["normalized_newline"] else "")
+            + "）；回读一致（已核验）"
+        )
+        return _result(True, True, summary, data)
+
+    def _tool_rename_path(self, args: dict) -> dict:
+        src = self._sandbox_path(args.get("src"), key="src")
+        dst = self._sandbox_path(args.get("dst"), key="dst")
+        if os.path.normcase(str(src)) == os.path.normcase(str(dst)):
+            raise ToolArgError("src 与 dst 不能指向同一路径")
+        if not os.path.lexists(str(src)):
+            message = f"源路径不存在，无法重命名：{src}"
+            return _result(False, False, message, {"src": str(src), "dst": str(dst)}, message)
+        if os.path.lexists(str(dst)):
+            message = f"目标路径已存在：{dst}；重命名不会覆盖已有文件"
+            return _result(False, False, message, {"src": str(src), "dst": str(dst), "dst_exists": True}, message)
+        try:
+            is_dir = src.is_dir()
+            before = _fingerprint(src)
+        except OSError as exc:
+            message = f"读取源路径内容失败：{src}（{exc}）"
+            return _result(False, False, message, {"src": str(src), "dst": str(dst)}, message)
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            os.rename(str(src), str(dst))
+        except OSError as exc:
+            message = f"重命名失败：{src} → {dst}（{exc}）"
+            return _result(False, False, message, {"src": str(src), "dst": str(dst)}, message)
+        src_gone = not os.path.lexists(str(src))
+        dst_there = os.path.lexists(str(dst))
+        after: dict | None = None
+        if dst_there:
+            try:
+                after = _fingerprint(dst)
+            except OSError:
+                after = None
+        verified_content = bool(src_gone and dst_there and before == after)
+        data = {
+            "src": str(src),
+            "dst": str(dst),
+            "verified_content": bool(verified_content),
+            "src_removed": bool(src_gone),
+            "dst_exists": bool(dst_there),
+            "is_dir": bool(is_dir),
+        }
+        if not verified_content:
+            message = f"重命名后校验失败：源已移除={src_gone}，目标存在={dst_there}，内容一致={before == after}"
+            return _result(False, False, message, data, message)
+        summary = f"已将 {src} 重命名为 {dst}；目标内容与源一致且源路径已不存在（已核验）"
+        return _result(True, True, summary, data)
+
+    def _tool_delete_path(self, args: dict) -> dict:
+        path = self._sandbox_path(args.get("path"), key="path")
+        root = self._sandbox_root
+        trash_root = root / TRASH_DIR_NAME
+        if os.path.normcase(str(path)) == os.path.normcase(str(trash_root.resolve())):
+            raise ToolArgError(f"不能删除 {TRASH_DIR_NAME} 备份目录本身")
+        if not os.path.lexists(str(path)):
+            message = f"路径不存在，无法软删除：{path}"
+            return _result(False, False, message, {"path": str(path), "deleted": False}, message)
+        try:
+            is_dir = path.is_dir()
+            before = _fingerprint(path)
+        except OSError as exc:
+            message = f"读取待删除路径内容失败：{path}（{exc}）"
+            return _result(False, False, message, {"path": str(path), "deleted": False}, message)
+        try:
+            trash_root.mkdir(parents=True, exist_ok=True)
+            trash_real = Path(os.path.realpath(str(trash_root)))
+            if not _path_is_within(str(trash_real), str(root)):
+                message = f"备份目录 {trash_root} 解析后指向沙盒之外，拒绝执行软删除"
+                return _result(False, False, message, {"path": str(path), "deleted": False}, message)
+            if not trash_real.is_dir():
+                message = f"备份路径不是目录：{trash_real}"
+                return _result(False, False, message, {"path": str(path), "deleted": False}, message)
+        except OSError as exc:
+            message = f"创建 .trash 备份目录失败：{exc}"
+            return _result(False, False, message, {"path": str(path), "deleted": False}, message)
+        timestamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        base_name = path.name
+        trash_path = trash_real / f"{base_name}.{timestamp}"
+        counter = 1
+        while os.path.lexists(str(trash_path)):
+            trash_path = trash_real / f"{base_name}.{timestamp}-{counter}"
+            counter += 1
+        try:
+            os.rename(str(path), str(trash_path))
+        except OSError as exc:
+            message = f"软删除（移动到 .trash）失败：{path}（{exc}）"
+            return _result(False, False, message, {"path": str(path), "deleted": False}, message)
+        original_gone = not os.path.lexists(str(path))
+        trash_there = os.path.lexists(str(trash_path))
+        after: dict | None = None
+        if trash_there:
+            try:
+                after = _fingerprint(trash_path)
+            except OSError:
+                after = None
+        verified_content = bool(original_gone and trash_there and before == after)
+        data = {
+            "path": str(path),
+            "trash_path": str(trash_path),
+            "deleted": bool(verified_content),
+            "verified_content": bool(verified_content),
+            "original_exists": bool(not original_gone),
+            "trash_exists": bool(trash_there),
+            "is_dir": bool(is_dir),
+        }
+        if not verified_content:
+            message = f"软删除校验失败：原路径已移除={original_gone}，备份存在={trash_there}，内容一致={before == after}"
+            return _result(False, False, message, data, message)
+        summary = f"已软删除 {path}（原路径已不存在）；备份位于 {trash_path}，内容一致（已核验，未永久删除）"
+        return _result(True, True, summary, data)
+
+    # ------------------------------------------------------- tool: browser
+
+    def _tool_browser_open(self, args: dict) -> dict:
+        return self._browser.execute("browser_open", args)
+
+    def _tool_browser_read(self, args: dict) -> dict:
+        return self._browser.execute("browser_read", args)
+
+    def _tool_browser_fill(self, args: dict) -> dict:
+        return self._browser.execute("browser_fill", args)
+
+    def _tool_browser_select(self, args: dict) -> dict:
+        return self._browser.execute("browser_select", args)
+
+    def _tool_browser_click(self, args: dict) -> dict:
+        return self._browser.execute("browser_click", args)
+
+    def _tool_browser_close(self, args: dict) -> dict:
+        return self._browser.execute("browser_close", args)
+
     # --------------------------------------------------------- tool: input
 
     def _tool_press_keys(self, args: dict) -> dict:
@@ -2036,6 +2520,7 @@ __all__ = [
     "ToolArgError",
     "TOOL_NAMES",
     "DEFAULT_MAX_CHARS",
+    "SANDBOX_ENV",
     "normalize_expression",
     "safe_eval",
     "calculator_eval",

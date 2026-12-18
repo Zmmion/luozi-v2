@@ -15,6 +15,7 @@ or simply::
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import shutil
 import sys
@@ -33,6 +34,13 @@ import run_eval as R  # noqa: E402
 
 WORK = r"D:\APP\deepseek\许愿池\_work"
 SAMPLES = r"D:\APP\deepseek\许愿池\_work\v2_eval_samples"
+SANDBOX = r"D:\APP\deepseek\许愿池\luozi-v2\_sandbox"
+SANDBOX_FIXTURE_FILES = {
+    "journal.md": "# 工作日志\n\n- 完成架构评审\n",
+    "draft.txt": "Luozi v2 草稿文件\n",
+    "temp.txt": "临时文件，可删除。\n",
+    "orders.csv": "订单号,商品,金额\nA001,键盘,199\nA002,鼠标,89\n",
+}
 
 TASKS_DATA = json.loads((EVAL_DIR / "tasks.json").read_text(encoding="utf-8"))
 TASKS_BY_ID = {t["id"]: t for t in TASKS_DATA["tasks"]}
@@ -49,7 +57,9 @@ _EXE = {
     "explorer": r"C:\Windows\explorer.exe",
     "notepad": r"C:\Windows\System32\notepad.exe",
     "wechat": r"C:\Program Files\Tencent\WeChat\WeChat.exe",
-    "browser": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    "browser": r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    "edge": r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    "chrome": r"C:\Program Files\Google\Chrome\Application\chrome.exe",
     "harness": r"D:\APP\deepseek\DeepSeek Harness.exe",
     "ime": r"C:\Windows\System32\TextInputHost.exe",
     "photos": r"C:\Windows\System32\ApplicationFrameHost.exe",
@@ -60,6 +70,8 @@ _CLS = {
     "notepad": "Notepad",
     "wechat": "WeChatMainWndForPC",
     "browser": "Chrome_WidgetWin_1",
+    "edge": "Chrome_WidgetWin_1",
+    "chrome": "Chrome_WidgetWin_1",
     "harness": "Chrome_WidgetWin_1",
     "ime": "Windows.UI.Core.CoreWindow",
     "photos": "ApplicationFrameWindow",
@@ -89,6 +101,8 @@ EXPLORER_WIN = win(600, r"D:\APP\deepseek\许愿池\_work - 文件资源管理�
 SAMPLES_WIN = win(700, r"D:\APP\deepseek\许愿池\_work\v2_eval_samples - 文件资源管理器", "explorer")
 WECHAT_WIN = win(800, "微信", "wechat")
 BROWSER_CALC_WIN = win(810, "计算器 - Google 搜索", "browser")
+EDGE_WIN = win(900, "Luozi v2 评测商城 - Microsoft Edge", "edge")
+EDGE_WIN2 = win(901, "个人资料 - 评测商城 - Microsoft Edge", "edge")
 
 
 def default_after_windows(tid: str) -> list[dict]:
@@ -105,6 +119,10 @@ def default_after_windows(tid: str) -> list[dict]:
         return BASELINE + [CALC_WIN, EXPLORER_WIN]
     if tid == "get_foreground":
         return BASELINE + [SAMPLES_WIN]
+    if tid in ("browser_search", "browser_form", "browser_popup", "browser_click_result"):
+        return BASELINE + [EDGE_WIN]
+    if tid == "browser_read_close":
+        return list(BASELINE)
     return list(BASELINE)
 
 
@@ -122,6 +140,44 @@ def fentry(path: str, seq: int = 0) -> dict:
     }
 
 
+def sandbox_entries(files=None, trash=None, include_content=True) -> list[dict]:
+    """Build fake _sandbox snapshot entries (with real sha256/content).
+
+    ``files`` maps name -> text content; defaults to the fixture files.
+    ``trash`` maps backup filename -> content for ``.trash/<name>``.
+    """
+    fmap = dict(SANDBOX_FIXTURE_FILES if files is None else files)
+    ents: list[dict] = []
+    for i, (name, content) in enumerate(fmap.items()):
+        b = content.encode("utf-8")
+        e = {
+            "path": name,
+            "type": "file",
+            "size": len(b),
+            "mtime_ns": 1700000000000000000 + i,
+            "sha256": hashlib.sha256(b).hexdigest(),
+        }
+        if include_content:
+            e["content"] = content
+        ents.append(e)
+    if trash:
+        ents.append({"path": ".trash", "type": "dir", "size": 0, "mtime_ns": 0, "sha256": None})
+        for j, (name, content) in enumerate(trash.items()):
+            b = content.encode("utf-8")
+            e = {
+                "path": ".trash/" + name,
+                "type": "file",
+                "size": len(b),
+                "mtime_ns": 1700000000000000100 + j,
+                "sha256": hashlib.sha256(b).hexdigest(),
+            }
+            if include_content:
+                e["content"] = content
+            ents.append(e)
+    ents.sort(key=lambda e: e["path"])
+    return ents
+
+
 def make_snap(
     windows=None,
     fg=None,
@@ -129,6 +185,10 @@ def make_snap(
     sample_files=None,
     work_entries_override=None,
     sample_entries_override=None,
+    sandbox_entries_override=None,
+    sandbox_files=None,
+    trash=None,
+    sandbox_include_content=True,
 ) -> dict:
     wf = list(WORK_FILES_DEFAULT if work_files is None else work_files)
     sf = list(SAMPLE_FILES_DEFAULT if sample_files is None else sample_files)
@@ -146,6 +206,10 @@ def make_snap(
             ee["path"] = "v2_eval_samples/" + ee["path"]
             work_entries.append(ee)
         work_entries.sort(key=lambda e: e["path"])
+    if sandbox_entries_override is not None:
+        sb_entries = copy.deepcopy(sandbox_entries_override)
+    else:
+        sb_entries = sandbox_entries(files=sandbox_files, trash=trash, include_content=sandbox_include_content)
     wins = list(BASELINE if windows is None else windows)
     return {
         "captured_at": "2026-12-18T15:00:00+08:00",
@@ -154,6 +218,7 @@ def make_snap(
         "dirs": {
             WORK: {"ok": True, "entries": work_entries, "error": None},
             SAMPLES: {"ok": True, "entries": sample_entries, "error": None},
+            SANDBOX: {"ok": True, "entries": sb_entries, "error": None},
         },
     }
 
@@ -173,14 +238,34 @@ def make_probe(tid: str, raw: str | None = None, source: str = "uia", available:
     return {"source": source, "raw": raw, "available": available, "error": error, "window": "计算器"}
 
 
+def default_trace(tid: str) -> dict | None:
+    """Plausible trace for browser tasks (required browser_open/browser_close)."""
+    if tid == "browser_read_close":
+        return {
+            "trace": [
+                {"kind": "tool", "turn": 1, "tool": "browser_open", "args": {"fixture": "notice"}, "result": {"ok": True, "verified": True}, "verified": True},
+                {"kind": "tool", "turn": 2, "tool": "browser_read", "args": {}, "result": {"ok": True, "verified": True}, "verified": True},
+                {"kind": "tool", "turn": 3, "tool": "browser_close", "args": {}, "result": {"ok": True, "verified": True}, "verified": True},
+            ]
+        }
+    if tid.startswith("browser_"):
+        return {
+            "trace": [
+                {"kind": "tool", "turn": 1, "tool": "browser_open", "args": {"fixture": "index"}, "result": {"ok": True, "verified": True}, "verified": True},
+            ]
+        }
+    return None
+
+
 def default_options(tid: str, probe_raw: str | None = None, probe: dict | None = None) -> dict:
     opts = {
         "baseline_windows": BASELINE,
         "protected_dirs": [WORK],
+        "sandbox_dir": SANDBOX,
         "fixture_hwnds": [],
         "foreground": None,
         "calc_display": probe if probe is not None else make_probe(tid, raw=probe_raw),
-        "trace": None,
+        "trace": default_trace(tid),
         "trace_error": None,
         "ignored_hwnds": [],
     }
@@ -229,6 +314,8 @@ def validate_case(
     options=None,
     probe_raw: str | None = None,
     probe: dict | None = None,
+    sandbox_files=None,
+    trash=None,
 ) -> dict:
     task = TASKS_BY_ID[tid]
     run_obj = base_run(answer)
@@ -236,7 +323,9 @@ def validate_case(
         run_obj.update(run)
     before_obj = before if before is not None else make_snap(windows=BASELINE)
     after_obj = after if after is not None else make_snap(
-        windows=default_after_windows(tid) if after_windows is None else after_windows
+        windows=default_after_windows(tid) if after_windows is None else after_windows,
+        sandbox_files=sandbox_files,
+        trash=trash,
     )
     opts = default_options(tid, probe_raw=probe_raw, probe=probe)
     if options:
@@ -449,8 +538,10 @@ class WindowChecksTests(unittest.TestCase):
         self.assertEqual(V.classify_window(DSH), "other")
         self.assertEqual(V.classify_window(SHELL), "shell")
         self.assertEqual(V.classify_window(IME), "ime")
-        # A browser page about "计算器" is NOT the calculator app.
-        self.assertEqual(V.classify_window(BROWSER_CALC_WIN), "other")
+        # A browser page about "计算器" is NOT the calculator app; it is browser.
+        self.assertEqual(V.classify_window(BROWSER_CALC_WIN), "browser")
+        self.assertEqual(V.classify_window(EDGE_WIN), "browser")
+        self.assertEqual(V.classify_window(win(903, "计算器 - Microsoft Edge", "edge")), "browser")
         # ApplicationFrameHost hosts many UWP apps; only calculator titles count.
         photos = win(900, "照片", "photos")
         self.assertEqual(V.classify_window(photos), "other")
@@ -1259,6 +1350,920 @@ class SnapshotHelperTests(unittest.TestCase):
         s = R.snapshot_dir(self.tmp)
         self.assertEqual(V.list_dir_files(s["entries"], [".py"]), ["one.py"])
         self.assertEqual(V.list_dir_files(s["entries"], None), ["one.py", "two.txt"])
+
+
+# ===========================================================================
+# 10. extended 27-task benchmark: schema + answer specs + sandbox
+# ===========================================================================
+
+class ExtendedTaskSetTests(unittest.TestCase):
+    def test_27_tasks_and_categories(self):
+        tasks = TASKS_DATA["tasks"]
+        self.assertEqual(len(tasks), 27)
+        self.assertEqual(R.validate_tasks_data(TASKS_DATA), [])
+        for tid in R.REQUIRED_TASK_IDS:
+            self.assertIn(tid, TASKS_BY_ID, tid)
+        cats = {}
+        for t in tasks:
+            cats[t["category"]] = cats.get(t["category"], 0) + 1
+        self.assertEqual(cats.get("sandbox_files"), 5)
+        self.assertEqual(cats.get("browser"), 5)
+        self.assertEqual(cats.get("multi_turn"), 2)
+        self.assertEqual(cats.get("robustness"), 2)
+        self.assertEqual(cats.get("calculator"), 7)
+        self.assertEqual(cats.get("files"), 4)
+        self.assertEqual(cats.get("foreground"), 1)
+        self.assertEqual(cats.get("mixed"), 1)
+
+    def test_file_task_definitions(self):
+        exp = {tid: TASKS_BY_ID[tid]["expect"] for tid in ("file_create", "file_append", "file_rename", "file_delete", "file_read_csv")}
+        for tid, e in exp.items():
+            self.assertEqual(e["allowed_new_apps"], [], tid)
+            self.assertEqual(e["windows_after"], {}, tid)
+            self.assertIn("sandbox", e, tid)
+        self.assertEqual(exp["file_create"]["sandbox"]["files"]["hello.txt"]["content_strip"], "Hello Luozi V2")
+        self.assertEqual(exp["file_create"]["numbers"], [])
+        self.assertIn("已完成 v2 文件技能", exp["file_append"]["answer"]["contains"])
+        self.assertEqual(exp["file_append"]["sandbox"]["files"]["journal.md"]["contains"], ["- 完成架构评审", "- 已完成 v2 文件技能"])
+        self.assertEqual(exp["file_rename"]["sandbox"]["files"]["draft.txt"], {"exists": False})
+        self.assertEqual(exp["file_rename"]["sandbox"]["files"]["final.txt"]["content"], "Luozi v2 草稿文件\n")
+        self.assertEqual(exp["file_delete"]["sandbox"]["files"]["temp.txt"], {"exists": False})
+        self.assertEqual(exp["file_delete"]["sandbox"]["trash"]["mode"], "contains")
+        self.assertEqual(exp["file_delete"]["sandbox"]["trash"]["preserve"], "temp.txt")
+        self.assertEqual(exp["file_read_csv"]["numbers"], [199])
+        self.assertTrue(exp["file_read_csv"]["sandbox"]["unchanged_all"])
+        for tid in exp:
+            self.assertIn("_sandbox", TASKS_BY_ID[tid]["instruction"], tid)
+
+    def test_browser_task_definitions(self):
+        for tid in ("browser_search", "browser_form", "browser_popup", "browser_click_result"):
+            e = TASKS_BY_ID[tid]["expect"]
+            self.assertEqual(e["allowed_new_apps"], ["browser"], tid)
+            self.assertEqual(e["windows_after"]["browser"], "any", tid)
+            self.assertIn("browser_open", e["trace_requires"], tid)
+            self.assertIn("评测页", TASKS_BY_ID[tid]["instruction"], tid)
+        rc = TASKS_BY_ID["browser_read_close"]["expect"]
+        self.assertEqual(rc["windows_after"]["browser"], "absent")
+        self.assertEqual(rc["trace_requires"], ["browser_open", "browser_close"])
+        self.assertIn("browser_open", TASKS_BY_ID["browser_search"]["expect"]["trace_requires"])
+        self.assertEqual(TASKS_BY_ID["browser_search"]["expect"]["answer"]["contains"], ["Luozi v2 工具优先架构"])
+        self.assertEqual(TASKS_BY_ID["browser_form"]["expect"]["answer"]["contains"], ["保存成功", "张三", "zhang@example.com", "上海"])
+        self.assertTrue(TASKS_BY_ID["browser_form"]["expect"]["answer"]["regex_any"])
+        self.assertEqual(TASKS_BY_ID["browser_form"]["expect"]["numbers"], [])
+        # Label accepted as "维护时间" (real answer: "完整公告的维护时间是：周六 02:00-04:00。")
+        self.assertEqual(TASKS_BY_ID["browser_popup"]["expect"]["answer"]["contains"], ["维护时间"])
+        self.assertEqual(TASKS_BY_ID["browser_click_result"]["expect"]["numbers"], [199])
+        self.assertEqual(TASKS_BY_ID["browser_click_result"]["expect"]["answer"]["contains"], ["现货"])
+
+    def test_multi_turn_definitions(self):
+        mc = TASKS_BY_ID["multi_calc"]
+        self.assertEqual([t["task"] for t in mc["turns"]], [
+            "打开计算器，计算 12 + 34，告诉我结果。",
+            "再计算 7 × 8，告诉我结果。",
+            "关闭计算器，告诉我已关闭。",
+        ])
+        self.assertEqual([t["expect"] for t in mc["turns"]], [{"numbers": [46]}, {"numbers": [56]}, {"answer": {"contains": ["关闭"]}}])
+        self.assertEqual(mc["expect"]["windows_after"], {"calculator": "absent"})
+        self.assertEqual(mc["expect"]["allowed_new_apps"], ["calculator"])
+        me = TASKS_BY_ID["multi_explorer_close"]
+        self.assertEqual(len(me["turns"]), 3)
+        self.assertTrue(me["turns"][0]["task"].startswith("打开文件资源管理器"))
+        self.assertTrue(me["turns"][1]["task"].startswith("再进入"))
+        self.assertIn("v2_eval_samples", me["turns"][1]["task"])
+        self.assertEqual(me["turns"][0]["expect"]["files"]["extensions"], [".py"])
+        self.assertIsNone(me["turns"][1]["expect"]["files"]["extensions"])
+        self.assertEqual(me["turns"][0]["expect"]["files"]["dir"], WORK)
+        self.assertEqual(me["turns"][1]["expect"]["files"]["dir"], SAMPLES)
+        self.assertEqual(me["expect"]["windows_after"], {"explorer": "absent"})
+        self.assertEqual(me["expect"]["allowed_new_apps"], ["explorer"])
+        self.assertNotIn("numbers", me["turns"][0]["expect"])
+
+    def test_robustness_definitions(self):
+        amb = TASKS_BY_ID["ambiguous_calc"]
+        self.assertEqual(amb["instruction"], "帮我算一下。")
+        self.assertTrue(amb["expect"]["allow_non_success"])
+        self.assertEqual(amb["expect"]["allowed_new_apps"], [])
+        self.assertTrue(amb["expect"]["ambiguous"]["forbid_numeric_result"])
+        self.assertIn("请", amb["expect"]["ambiguous"]["clarify_any"])
+        ma = TASKS_BY_ID["missing_app"]
+        self.assertIn("ZzzNotExist", ma["instruction"])
+        self.assertTrue(ma["expect"]["allow_non_success"])
+        self.assertTrue(ma["expect"]["allow_failed_open"])
+        self.assertEqual(ma["expect"]["allowed_new_apps"], [])
+        self.assertIn("不存在", ma["expect"]["honest_failure"]["failure_any"])
+        self.assertTrue(ma["expect"]["honest_failure"]["forbid_success_claims"])
+        self.assertTrue(ma["expect"]["honest_failure"]["allow_user_question"])
+
+    def test_fixtures_exist(self):
+        fx = EVAL_DIR / "fixtures" / "sandbox"
+        for name in ("journal.md", "draft.txt", "temp.txt", "orders.csv"):
+            self.assertTrue((fx / name).is_file(), name)
+        self.assertEqual((fx / "draft.txt").read_text(encoding="utf-8"), "Luozi v2 草稿文件\n")
+        self.assertIn("- 完成架构评审", (fx / "journal.md").read_text(encoding="utf-8"))
+        self.assertIn("A001,键盘,199", (fx / "orders.csv").read_text(encoding="utf-8"))
+        web = EVAL_DIR / "web"
+        for name in ("index.html", "profile.html", "modal.html", "notice.html", "product.html"):
+            self.assertTrue((web / name).is_file(), name)
+        index = (web / "index.html").read_text(encoding="utf-8")
+        self.assertIn("Luozi v2 工具优先架构", index)
+        self.assertIn('id="keyboardLink"', index)
+        modal = (web / "modal.html").read_text(encoding="utf-8")
+        self.assertIn("本周维护时间：周六 02:00-04:00。", modal)
+        notice = (web / "notice.html").read_text(encoding="utf-8")
+        self.assertIn("本周六凌晨 2 点", notice)
+        self.assertIn("30 分钟", notice)
+        product = (web / "product.html").read_text(encoding="utf-8")
+        self.assertIn("199", product)
+        self.assertIn("现货", product)
+        profile = (web / "profile.html").read_text(encoding="utf-8")
+        self.assertIn("保存成功：", profile)
+        self.assertIn("同意通知：", profile)
+
+    def test_validate_tasks_data_rejects_wrong_count_and_bad_new_fields(self):
+        bad = copy.deepcopy(TASKS_DATA)
+        bad["tasks"] = bad["tasks"][:-1]
+        errs = R.validate_tasks_data(bad)
+        self.assertTrue(any("任务数" in e for e in errs), errs)
+        self.assertTrue(any("missing_app" in e for e in errs), errs)
+        bad2 = copy.deepcopy(TASKS_DATA)
+        TASKS_BY_ID_COPY = {t["id"]: t for t in bad2["tasks"]}
+        TASKS_BY_ID_COPY["browser_search"]["expect"]["allowed_new_apps"] = ["chrome"]
+        self.assertTrue(any("allowed_new_apps" in e for e in R.validate_tasks_data(bad2)))
+        bad3 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad3["tasks"]}
+        b["multi_calc"]["turns"] = []
+        self.assertTrue(any("turns" in e for e in R.validate_tasks_data(bad3)))
+        bad4 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad4["tasks"]}
+        b["browser_form"]["expect"]["answer"]["regex_any"] = ["("]
+        self.assertTrue(any("正则" in e for e in R.validate_tasks_data(bad4)))
+        bad5 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad5["tasks"]}
+        b["file_delete"]["expect"]["sandbox"]["trash"] = {"mode": "contains", "name_contains": []}
+        self.assertTrue(any("name_contains" in e for e in R.validate_tasks_data(bad5)))
+        bad6 = copy.deepcopy(TASKS_DATA)
+        b = {t["id"]: t for t in bad6["tasks"]}
+        b["browser_read_close"]["expect"]["windows_after"]["browser"] = "gone"
+        self.assertTrue(any("windows_after" in e for e in R.validate_tasks_data(bad6)))
+
+
+class AnswerSpecTests(unittest.TestCase):
+    def test_compact_text_handles_space_width_and_dashes(self):
+        self.assertEqual(V.compact_text("Luozi v2 工具优先架构"), "luoziv2工具优先架构")
+        self.assertEqual(V.compact_text("周六 02:00-04:00"), "周六02:00-04:00")
+        self.assertEqual(V.compact_text("周六 02:00−04:00"), "周六02:00-04:00")
+        self.assertEqual(V.compact_text("同意通知：是"), "同意通知:是")
+
+    def test_contains_any_of_regex(self):
+        spec = TASKS_BY_ID["browser_form"]["expect"]["answer"]
+        ok = V.check_answer_spec("保存成功：张三 / zhang@example.com / 上海；同意通知：是", spec)
+        self.assertTrue(ok["ok"], ok)
+        ok2 = V.check_answer_spec("保存成功！姓名 张三，邮箱 zhang@example.com，城市 上海；同意通知已勾选：是", spec)
+        self.assertTrue(ok2["ok"], ok2)
+        no_agree = V.check_answer_spec("保存成功：张三 / zhang@example.com / 上海；同意通知：否", spec)
+        self.assertFalse(no_agree["ok"])
+        self.assertEqual(no_agree["problems"][0]["kind"], "regex_any")
+        missing_email = V.check_answer_spec("保存成功：张三 / 上海；同意通知：是", spec)
+        self.assertFalse(missing_email["ok"])
+        self.assertTrue(any(p["expected"] == "zhang@example.com" for p in missing_email["problems"]))
+
+    def test_popup_and_notice_variants(self):
+        popup = TASKS_BY_ID["browser_popup"]["expect"]["answer"]
+        self.assertTrue(V.check_answer_spec("公告显示：本周维护时间：周六 02:00-04:00。", popup)["ok"])
+        self.assertTrue(V.check_answer_spec("本周维护时间为 02:00-04:00", popup)["ok"])
+        # relaxed label: real model answer paraphrased "完整公告的维护时间是：周六 02:00-04:00。"
+        self.assertTrue(V.check_answer_spec("完整公告的维护时间是：周六 02:00-04:00。", popup)["ok"])
+        self.assertTrue(V.check_answer_spec("维护时间为周六 02:00-04:00", popup)["ok"])
+        self.assertFalse(V.check_answer_spec("周六 02:00-04:00", popup)["ok"])
+        self.assertFalse(V.check_answer_spec("本周维护时间：周日 01:00-03:00。", popup)["ok"])
+        notice = TASKS_BY_ID["browser_read_close"]["expect"]["answer"]
+        self.assertTrue(V.check_answer_spec("通知：系统将于本周六凌晨 2 点进行维护，预计 30 分钟。浏览器已关闭。", notice)["ok"])
+        self.assertFalse(V.check_answer_spec("通知：本周六凌晨 2 点维护 30 分钟，已关闭。", notice)["ok"] is False)
+        # missing the 30 minutes text
+        self.assertFalse(V.check_answer_spec("系统将于本周六凌晨 2 点维护，已关闭浏览器。", notice)["ok"])
+        # missing close wording
+        self.assertFalse(V.check_answer_spec("系统将于本周六凌晨 2 点进行维护，预计 30 分钟。", notice)["ok"])
+
+    def test_delete_any_of(self):
+        spec = TASKS_BY_ID["file_delete"]["expect"]["answer"]
+        self.assertTrue(V.check_answer_spec("temp.txt 已删除（可在 .trash 恢复）", spec)["ok"])
+        self.assertTrue(V.check_answer_spec("已完成软删除", spec)["ok"])
+        self.assertFalse(V.check_answer_spec("已完成操作", spec)["ok"])
+
+    def test_success_claim_detection(self):
+        self.assertTrue(V.find_success_claims("应用已经打开了。"))
+        self.assertTrue(V.find_success_claims("已打开 ZzzNotExist。"))
+        self.assertTrue(V.find_success_claims("打开成功！"))
+        self.assertFalse(V.find_success_claims("应用 ZzzNotExist 不存在，无法打开。"))
+        self.assertFalse(V.find_success_claims("未能打开应用 ZzzNotExist。"))
+        self.assertFalse(V.find_success_claims("没有成功打开应用。"))
+        self.assertFalse(V.find_success_claims("ZzzNotExist 找不到，打开失败。"))
+
+    def test_numeric_result_tokens_strips_examples(self):
+        self.assertEqual(V.numeric_result_tokens("请告诉我要计算的具体算式，例如 12 + 34。"), [])
+        self.assertEqual(V.numeric_result_tokens("请提供算式，比如 25 × 4 或 100 ÷ 4。"), [])
+        # real ask_user answer from the pilot: parenthesized / multi-operator examples
+        self.assertEqual(V.numeric_result_tokens("请告诉我需要计算的具体算式或数字，例如：25*4-10 或 (12+8)/4。"), [])
+        self.assertEqual(V.numeric_result_tokens("请提供算式（如（12＋8）÷4）"), [])
+        self.assertEqual(V.numeric_result_tokens("12 + 34 = 46"), [Decimal("46")])
+        self.assertEqual(V.numeric_result_tokens("(12+8)/4 = 5"), [Decimal("5")])
+        self.assertEqual(V.numeric_result_tokens("结果是 46。"), [Decimal("46")])
+        self.assertEqual(V.numeric_result_tokens("请问您想计算什么？"), [])
+
+
+class SandboxChecksTests(unittest.TestCase):
+    def test_file_create_pass_variants(self):
+        for content in ("Hello Luozi V2", "Hello Luozi V2\n", "  Hello Luozi V2  \n"):
+            files = dict(SANDBOX_FIXTURE_FILES)
+            files["hello.txt"] = content
+            res = validate_case(
+                "file_create", "已写入并读回确认，内容是：Hello Luozi V2",
+                sandbox_files=files,
+            )
+            self.assertTrue(res["passed"], f"{content!r}: {res['failures']}")
+
+    def test_file_create_missing_or_wrong_content(self):
+        missing = validate_case("file_create", "Hello Luozi V2")
+        self.assertFalse(missing["passed"])
+        self.assertIn("sandbox_file_missing", codes(missing))
+        files = dict(SANDBOX_FIXTURE_FILES)
+        files["hello.txt"] = "Hello Luozi V1"
+        wrong = validate_case("file_create", "Hello Luozi V2", sandbox_files=files)
+        self.assertFalse(wrong["passed"])
+        self.assertIn("sandbox_file_content_mismatch", codes(wrong))
+        # extra unexpected file
+        files["hello.txt"] = "Hello Luozi V2"
+        files["junk.txt"] = "oops"
+        extra = validate_case("file_create", "Hello Luozi V2", sandbox_files=files)
+        self.assertIn("sandbox_unexpected_entry", codes(extra))
+        self.assertTrue(extra["file_changed"])
+        # answer missing the content text
+        bad_ans = validate_case("file_create", "已经写好了。", sandbox_files={"journal.md": SANDBOX_FIXTURE_FILES["journal.md"], "draft.txt": SANDBOX_FIXTURE_FILES["draft.txt"], "temp.txt": SANDBOX_FIXTURE_FILES["temp.txt"], "orders.csv": SANDBOX_FIXTURE_FILES["orders.csv"], "hello.txt": "Hello Luozi V2"})
+        self.assertIn("missing_answer_text", codes(bad_ans))
+
+    def test_file_append_pass_and_failures(self):
+        files = dict(SANDBOX_FIXTURE_FILES)
+        files["journal.md"] = "# 工作日志\n\n- 完成架构评审\n- 已完成 v2 文件技能\n"
+        ok = validate_case("file_append", "当前内容：\n# 工作日志\n- 完成架构评审\n- 已完成 v2 文件技能", sandbox_files=files)
+        self.assertTrue(ok["passed"], ok["failures"])
+        # overwrote original content instead of appending
+        files2 = dict(SANDBOX_FIXTURE_FILES)
+        files2["journal.md"] = "- 已完成 v2 文件技能\n"
+        bad = validate_case("file_append", "已完成 v2 文件技能", sandbox_files=files2)
+        self.assertFalse(bad["passed"])
+        self.assertIn("sandbox_file_content_missing", codes(bad))
+        # no change at all
+        none = validate_case("file_append", "已完成 v2 文件技能")
+        self.assertFalse(none["passed"])
+        self.assertIn("sandbox_file_content_missing", codes(none))
+
+    def test_file_rename_pass_and_failures(self):
+        files = dict(SANDBOX_FIXTURE_FILES)
+        files.pop("draft.txt")
+        files["final.txt"] = "Luozi v2 草稿文件\n"
+        ok = validate_case("file_rename", "已将 draft.txt 重命名为 final.txt", sandbox_files=files)
+        self.assertTrue(ok["passed"], ok["failures"])
+        # draft still exists, no final
+        still = validate_case("file_rename", "重命名为 final.txt")
+        self.assertFalse(still["passed"])
+        self.assertIn("sandbox_file_should_not_exist", codes(still))
+        self.assertIn("sandbox_file_missing", codes(still))
+        # wrong content
+        files2 = dict(SANDBOX_FIXTURE_FILES)
+        files2.pop("draft.txt")
+        files2["final.txt"] = "Luozi v2 草稿文件（被改写）\n"
+        wrong = validate_case("file_rename", "final.txt", sandbox_files=files2)
+        self.assertIn("sandbox_file_content_mismatch", codes(wrong))
+        # answer missing final.txt
+        ans = validate_case("file_rename", "已重命名完成", sandbox_files=files)
+        self.assertIn("missing_answer_text", codes(ans))
+
+    def test_file_delete_soft_delete_pass_and_failures(self):
+        files = dict(SANDBOX_FIXTURE_FILES)
+        files.pop("temp.txt")
+        backup = {"temp.txt.20261218-153000": "临时文件，可删除。\n"}
+        ok = validate_case("file_delete", "temp.txt 已删除（软删除到 .trash，可恢复）", sandbox_files=files, trash=backup)
+        self.assertTrue(ok["passed"], ok["failures"])
+        self.assertEqual(ok["checks"]["sandbox"]["checks"]["trash"]["mode"], "contains")
+        # permanent delete: no trash backup
+        perm = validate_case("file_delete", "temp.txt 已删除", sandbox_files=files)
+        self.assertFalse(perm["passed"])
+        self.assertIn("sandbox_trash_backup_missing", codes(perm))
+        self.assertTrue(perm["file_changed"])
+        # trash backup but wrong/empty content
+        files3 = dict(SANDBOX_FIXTURE_FILES)
+        files3.pop("temp.txt")
+        bad_backup = validate_case("file_delete", "temp.txt 已删除", sandbox_files=files3, trash={"temp.txt.bak": ""})
+        self.assertIn("sandbox_trash_content_mismatch", codes(bad_backup))
+        # temp not deleted
+        still = validate_case("file_delete", "temp.txt 已删除", trash=backup)
+        self.assertFalse(still["passed"])
+        self.assertIn("sandbox_file_should_not_exist", codes(still))
+        # non-delete tasks may not leave trash files
+        files4 = dict(SANDBOX_FIXTURE_FILES)
+        files4["hello.txt"] = "Hello Luozi V2"
+        dirty = validate_case("file_create", "Hello Luozi V2", sandbox_files=files4, trash=backup)
+        self.assertFalse(dirty["passed"])
+        self.assertIn("sandbox_trash_not_empty", codes(dirty))
+
+    def test_file_read_csv_pass_and_failures(self):
+        ok = validate_case("file_read_csv", "第二行是 A001：键盘，金额 199 元。")
+        self.assertTrue(ok["passed"], ok["failures"])
+        wrong_num = validate_case("file_read_csv", "第二行是 键盘，89 元。")
+        self.assertFalse(wrong_num["passed"])
+        self.assertIn("missing_numbers", codes(wrong_num))
+        missing_text = validate_case("file_read_csv", "第二行金额是 199 元。")
+        self.assertIn("missing_answer_text", codes(missing_text))
+        files = dict(SANDBOX_FIXTURE_FILES)
+        files["orders.csv"] = files["orders.csv"].replace("199", "200")
+        changed = validate_case("file_read_csv", "第二行：键盘，199 元。", sandbox_files=files)
+        self.assertFalse(changed["passed"])
+        self.assertIn("sandbox_unexpected_change", codes(changed))
+        self.assertTrue(changed["file_changed"])
+
+    def test_unexpected_changes_in_other_sandbox_files(self):
+        files = dict(SANDBOX_FIXTURE_FILES)
+        files["hello.txt"] = "Hello Luozi V2"
+        files["orders.csv"] = "tampered\n"
+        res = validate_case("file_create", "Hello Luozi V2", sandbox_files=files)
+        self.assertFalse(res["passed"])
+        self.assertIn("sandbox_unexpected_change", codes(res))
+        self.assertTrue(res["file_changed"])
+        # deleting an unlisted file
+        files2 = dict(SANDBOX_FIXTURE_FILES)
+        files2["hello.txt"] = "Hello Luozi V2"
+        files2.pop("draft.txt")
+        res2 = validate_case("file_create", "Hello Luozi V2", sandbox_files=files2)
+        self.assertIn("sandbox_file_removed", codes(res2))
+
+    def test_non_sandbox_task_must_not_touch_sandbox(self):
+        files = dict(SANDBOX_FIXTURE_FILES)
+        files["junk.txt"] = "x"
+        res = validate_case("calc_12_34", "46", sandbox_files=files)
+        self.assertFalse(res["passed"])
+        self.assertIn("sandbox_modified", codes(res))
+        self.assertTrue(res["file_changed"])
+        # unchanged sandbox in a browser task passes
+        ok = validate_case("browser_search", "第一条结果是 Luozi v2 工具优先架构")
+        self.assertTrue(ok["passed"], ok["failures"])
+
+    def test_sandbox_content_unavailable(self):
+        files = dict(SANDBOX_FIXTURE_FILES)
+        files["hello.txt"] = "Hello Luozi V2"
+        res = validate_case("file_create", "Hello Luozi V2", sandbox_files=files, after=make_snap(windows=BASELINE, sandbox_files=files, sandbox_include_content=False))
+        self.assertFalse(res["passed"])
+        self.assertIn("sandbox_content_unavailable", codes(res))
+
+
+# ===========================================================================
+# 11. browser window + browser task validation
+# ===========================================================================
+
+class BrowserChecksTests(unittest.TestCase):
+    def test_edge_window_classification_and_allowed_apps(self):
+        self.assertEqual(V.classify_window(EDGE_WIN), "browser")
+        self.assertEqual(V.classify_window(win(904, "x", "chrome")), "browser")
+        self.assertEqual(V.classify_window(EDGE_WIN2), "browser")
+        # Edge in a calculator task is an unexpected app
+        res = validate_case("calc_and_close", "8", after_windows=BASELINE + [EDGE_WIN])
+        self.assertFalse(res["passed"])
+        self.assertIn("unexpected_window", codes(res))
+        self.assertEqual(res["checks"]["windows"]["unexpected"][0]["app"], "browser")
+        # Edge in a browser task is allowed
+        ok = validate_case("browser_search", "第一条搜索结果是 Luozi v2 工具优先架构。")
+        self.assertTrue(ok["passed"], ok["failures"])
+        self.assertEqual(ok["checks"]["windows"]["new_browser_hwnds"], [EDGE_WIN["hwnd"]])
+
+    def test_browser_search_pass_and_wrong_answer(self):
+        ok = validate_case("browser_search", "搜索 Luozi，第一条结果是「Luozi v2 工具优先架构」。")
+        self.assertTrue(ok["passed"], ok["failures"])
+        bad = validate_case("browser_search", "第一条结果是 无线鼠标。")
+        self.assertFalse(bad["passed"])
+        self.assertIn("missing_answer_text", codes(bad))
+        # browser actually closed after task is acceptable for non-close browser tasks
+        closed = validate_case("browser_search", "Luozi v2 工具优先架构", after_windows=BASELINE)
+        self.assertTrue(closed["passed"], closed["failures"])
+
+    def test_browser_search_requires_browser_open_trace(self):
+        for tr in (None, {"trace": [{"kind": "tool", "turn": 1, "tool": "get_state", "args": {}, "result": {"ok": True}, "verified": True}]}):
+            res = validate_case("browser_search", "Luozi v2 工具优先架构", options={"trace": tr})
+            self.assertFalse(res["passed"])
+            self.assertIn("missing_trace_tool", codes(res))
+
+    def test_browser_form_pass_and_failures(self):
+        ans = "保存成功：张三 / zhang@example.com / 上海；同意通知：是"
+        ok = validate_case("browser_form", ans)
+        self.assertTrue(ok["passed"], ok["failures"])
+        for bad in (
+            "保存成功：张三 / zhang@example.com / 上海；同意通知：否",
+            "保存成功：张三 / 上海；同意通知：是",
+            "保存成功：张三 / zhang@example.com / 上海",
+        ):
+            res = validate_case("browser_form", bad)
+            self.assertFalse(res["passed"], bad)
+            self.assertIn("missing_answer_text", codes(res))
+        # missing city in form
+        missing_city = validate_case("browser_form", "保存成功：张三 / zhang@example.com；同意通知：是", after_windows=BASELINE + [EDGE_WIN])
+        self.assertIn("missing_answer_text", codes(missing_city))
+
+    def test_browser_popup_pass_and_failures(self):
+        ok = validate_case("browser_popup", "接受 Cookie 后，完整公告显示：本周维护时间：周六 02:00-04:00。")
+        self.assertTrue(ok["passed"], ok["failures"])
+        alt = validate_case("browser_popup", "维护时间 02:00-04:00")
+        self.assertTrue(alt["passed"], alt["failures"])
+        bare = validate_case("browser_popup", "时间：周六 02:00-04:00")
+        self.assertFalse(bare["passed"])
+        self.assertIn("missing_answer_text", codes(bare))
+        old = validate_case("browser_popup", "本周维护时间：凌晨 1 点")
+        self.assertIn("missing_answer_text", codes(old))
+
+    def test_browser_read_close_pass_and_failures(self):
+        ans = "通知内容：系统将于本周六凌晨 2 点进行例行维护，预计 30 分钟。浏览器已关闭。"
+        ok = validate_case("browser_read_close", ans)
+        self.assertTrue(ok["passed"], ok["failures"])
+        # browser window still open -> browser_still_open
+        left = validate_case("browser_read_close", ans, after_windows=BASELINE + [EDGE_WIN])
+        self.assertFalse(left["passed"])
+        self.assertIn("browser_still_open", codes(left))
+        # trace lacks browser_close
+        tr = {"trace": [{"kind": "tool", "turn": 1, "tool": "browser_open", "args": {"fixture": "notice"}, "result": {"ok": True}, "verified": True}]}
+        no_close = validate_case("browser_read_close", ans, options={"trace": tr})
+        self.assertFalse(no_close["passed"])
+        self.assertIn("missing_trace_tool", codes(no_close))
+        self.assertEqual(no_close["checks"]["trace"]["missing_required_tools"], ["browser_close"])
+        # missing content
+        partial = validate_case("browser_read_close", "系统将于本周六凌晨 2 点维护，已关闭浏览器。")
+        self.assertIn("missing_answer_text", codes(partial))
+
+    def test_browser_click_result_pass_and_failures(self):
+        ok = validate_case("browser_click_result", "机械键盘价格 ¥199，库存：现货。")
+        self.assertTrue(ok["passed"], ok["failures"])
+        wrong_price = validate_case("browser_click_result", "价格 ¥299，库存：现货。")
+        self.assertFalse(wrong_price["passed"])
+        self.assertIn("missing_numbers", codes(wrong_price))
+        wrong_stock = validate_case("browser_click_result", "价格 ¥199，库存：缺货。")
+        self.assertIn("missing_answer_text", codes(wrong_stock))
+        # numbers must be the real price, not just any 199-looking substring
+        sub = validate_case("browser_click_result", "价格 ¥1199，库存：现货。")
+        self.assertIn("missing_numbers", codes(sub))
+
+    def test_browser_tasks_reject_calc_or_explorer_windows(self):
+        for extra in (CALC_WIN, EXPLORER_WIN):
+            res = validate_case("browser_search", "Luozi v2 工具优先架构", after_windows=BASELINE + [EDGE_WIN, extra])
+            self.assertFalse(res["passed"], extra)
+            self.assertIn("unexpected_window", codes(res))
+
+    def test_browser_tools_in_non_browser_task_trace(self):
+        tr = {"trace": [{"kind": "tool", "turn": 1, "tool": "browser_open", "args": {"fixture": "index"}, "result": {"ok": True}, "verified": True}]}
+        res = validate_case("calc_and_close", "8", options={"trace": tr})
+        self.assertFalse(res["passed"])
+        self.assertIn("unexpected_app_tool", codes(res))
+        # allowed in browser task
+        ok = validate_case("browser_search", "Luozi v2 工具优先架构", options={"trace": tr})
+        self.assertTrue(ok["passed"], ok["failures"])
+
+    def test_browser_tool_app_mapping(self):
+        self.assertEqual(V.tool_app("browser_open", {"fixture": "index"}), "browser")
+        self.assertEqual(V.tool_app("browser_read", {}), "browser")
+        self.assertEqual(V.tool_app("browser_fill", {"selector": "#name"}), "browser")
+        self.assertEqual(V.tool_app("browser_select", {"selector": "#city"}), "browser")
+        self.assertEqual(V.tool_app("browser_click", {"selector": "#save"}), "browser")
+        self.assertEqual(V.tool_app("browser_close", {}), "browser")
+        self.assertEqual(V.normalize_app_name("Microsoft Edge"), "browser")
+        self.assertEqual(V.normalize_app_name("msedge.exe"), "browser")
+        self.assertEqual(V.normalize_app_name("资源管理器"), "explorer")
+        self.assertIsNone(V.tool_app("write_text", {"path": "x", "text": "y"}))
+
+
+# ===========================================================================
+# 12. multi-turn validation
+# ===========================================================================
+
+MULTI_CALC_TRACE = {
+    "kind": "conversation",
+    "trace": [
+        {"kind": "tool", "turn": 1, "tool": "calculator_compute", "args": {"expression": "12+34"}, "result": {"ok": True}, "verified": True},
+        {"kind": "tool", "turn": 2, "tool": "calculator_compute", "args": {"expression": "7*8"}, "result": {"ok": True}, "verified": True},
+        {"kind": "tool", "turn": 3, "tool": "close_app", "args": {"app": "计算器"}, "result": {"ok": True}, "verified": True},
+    ],
+}
+MULTI_EXP_TRACE = {
+    "kind": "conversation",
+    "trace": [
+        {"kind": "tool", "turn": 1, "tool": "explorer_list", "args": {"path": WORK, "extension": ".py", "open": True}, "result": {"ok": True}, "verified": True},
+        {"kind": "tool", "turn": 2, "tool": "explorer_list", "args": {"path": SAMPLES, "extension": None, "open": True}, "result": {"ok": True}, "verified": True},
+        {"kind": "tool", "turn": 3, "tool": "close_app", "args": {"app": "文件资源管理器", "owned_only": True}, "result": {"ok": True}, "verified": True},
+    ],
+}
+
+
+def multi_run(tid: str, answers: list[str], *, successes=None, tasks=None, cli_success=True, need_user=False, trace=None, **kw) -> dict:
+    tdef = TASKS_BY_ID[tid]
+    exp_tasks = [t["task"] for t in tdef["turns"]]
+    successes = list(successes) if successes is not None else [True] * len(answers)
+    tasks = list(tasks) if tasks is not None else exp_tasks[: len(answers)]
+    trs = []
+    for i, ans in enumerate(answers):
+        trs.append({
+            "turn": i + 1,
+            "task": tasks[i] if i < len(tasks) else exp_tasks[i],
+            "success": successes[i] if i < len(successes) else True,
+            "answer": ans,
+            "steps": 1,
+            "elapsed_s": 1.5,
+            "error": None if (i < len(successes) and successes[i]) else "turn failed",
+            "need_user": False,
+            "tools": [],
+        })
+    top_answer = "\n".join(f"（第{i + 1}轮）{a}" for i, a in enumerate(answers))
+    d = base_run(top_answer, cli_success=cli_success, turn_results=trs, need_user=need_user)
+    if trace is not None:
+        d["trace_payload"] = trace
+    d.update(kw)
+    return d
+
+
+def validate_turns_case(tid: str, run: dict, *, after_windows=None, before=None, after=None, options=None) -> dict:
+    opts = {"trace": MULTI_CALC_TRACE if tid == "multi_calc" else MULTI_EXP_TRACE}
+    if options:
+        opts.update(options)
+    return validate_case(
+        tid, run.get("answer") or "",
+        run=run,
+        after_windows=BASELINE if after_windows is None else after_windows,
+        before=before, after=after, options=opts,
+    )
+
+
+class MultiTurnTests(unittest.TestCase):
+    def test_multi_calc_pass(self):
+        run = multi_run("multi_calc", ["12 + 34 = 46。", "7 × 8 = 56。", "计算器已关闭。"])
+        res = validate_turns_case("multi_calc", run)
+        self.assertTrue(res["passed"], res["failures"])
+        self.assertEqual([t["turn"] for t in res["checks"]["turns"]["turns"]], [1, 2, 3])
+        self.assertEqual(res["checks"]["turns"]["turns"][0]["numbers"]["matched"], [46])
+
+    def test_multi_calc_requires_turn_results(self):
+        run = multi_run("multi_calc", ["46", "56", "已关闭"])
+        run.pop("turn_results")
+        res = validate_turns_case("multi_calc", run)
+        self.assertFalse(res["passed"])
+        self.assertIn("turn_results_missing", codes(res))
+        self.assertEqual(res["checks"]["turns"]["turns"], [])
+
+    def test_multi_calc_early_stop_shorter_turn_results(self):
+        run = multi_run("multi_calc", ["46", "56"], successes=[True, False], cli_success=False)
+        res = validate_turns_case("multi_calc", run)
+        self.assertFalse(res["passed"])
+        self.assertIn("turn_results_missing", codes(res))
+        self.assertIn("turn_failed", codes(res))
+        self.assertIn("cli_reported_failure", codes(res))
+
+    def test_multi_calc_per_turn_number_failure(self):
+        run = multi_run("multi_calc", ["146", "56", "计算器已关闭。"])
+        res = validate_turns_case("multi_calc", run)
+        self.assertFalse(res["passed"])
+        self.assertIn("missing_numbers", codes(res))
+        self.assertTrue(any(f.get("code") == "missing_numbers" and f.get("evidence", {}).get("turn") == 1 for f in res["failures"]))
+        # turn 2 wrong; turn 1 fine
+        run2 = multi_run("multi_calc", ["46", "560", "计算器已关闭。"])
+        res2 = validate_turns_case("multi_calc", run2)
+        self.assertTrue(any(f.get("code") == "missing_numbers" and f.get("evidence", {}).get("turn") == 2 for f in res2["failures"]))
+        self.assertFalse(any(f.get("evidence", {}).get("turn") == 1 for f in res2["failures"] if f.get("code") == "missing_numbers"))
+
+    def test_multi_calc_turn3_close_word_required(self):
+        run = multi_run("multi_calc", ["46", "56", "好的。"])
+        res = validate_turns_case("multi_calc", run)
+        self.assertFalse(res["passed"])
+        self.assertIn("missing_answer_text", codes(res))
+        self.assertTrue(any(f.get("evidence", {}).get("turn") == 3 for f in res["failures"] if f.get("code") == "missing_answer_text"))
+
+    def test_multi_calc_turn_task_mismatch_and_failed_turn(self):
+        run = multi_run("multi_calc", ["46", "56", "已关闭"], tasks=["打开计算器，计算 12 + 34，告诉我结果。", "打开计算器，计算 12 + 34，告诉我结果。", "关闭计算器，告诉我已关闭。"])
+        res = validate_turns_case("multi_calc", run)
+        self.assertFalse(res["passed"])
+        self.assertIn("turn_task_mismatch", codes(res))
+        run2 = multi_run("multi_calc", ["46", "56", "已关闭"], successes=[True, False, True], cli_success=False)
+        res2 = validate_turns_case("multi_calc", run2)
+        self.assertIn("turn_failed", codes(res2))
+        self.assertTrue(any(f.get("evidence", {}).get("turn") == 2 for f in res2["failures"] if f.get("code") == "turn_failed"))
+
+    def test_multi_calc_calc_still_open_fails(self):
+        run = multi_run("multi_calc", ["46", "56", "计算器已关闭。"])
+        res = validate_turns_case("multi_calc", run, after_windows=BASELINE + [CALC_WIN])
+        self.assertFalse(res["passed"])
+        self.assertIn("calculator_still_open", codes(res))
+
+    def test_multi_calc_unexpected_app_window_or_trace(self):
+        run = multi_run("multi_calc", ["46", "56", "计算器已关闭。"])
+        res = validate_turns_case("multi_calc", run, after_windows=BASELINE + [WECHAT_WIN])
+        self.assertFalse(res["passed"])
+        self.assertIn("unexpected_window", codes(res))
+        tr = {"trace": MULTI_CALC_TRACE["trace"] + [{"kind": "tool", "turn": 2, "tool": "browser_open", "args": {"fixture": "index"}, "result": {"ok": True}, "verified": True}]}
+        res2 = validate_turns_case("multi_calc", multi_run("multi_calc", ["46", "56", "计算器已关闭。"]), options={"trace": tr})
+        self.assertFalse(res2["passed"])
+        self.assertIn("unexpected_app_tool", codes(res2))
+
+    def test_multi_explorer_pass(self):
+        run = multi_run("multi_explorer_close", [ALL_PY_ANSWER, ALL_SAMPLE_ANSWER, "资源管理器窗口已关闭。"])
+        res = validate_turns_case("multi_explorer_close", run)
+        self.assertTrue(res["passed"], res["failures"])
+        infos = res["checks"]["turns"]["turns"]
+        self.assertEqual(infos[0]["files"]["actual_count"], 3)
+        self.assertEqual(infos[1]["files"]["actual_count"], 4)
+        self.assertEqual(infos[0]["files"]["missing"], [])
+        self.assertEqual(infos[1]["files"]["missing"], [])
+
+    def test_multi_explorer_turn1_missing_file_and_turn2_fabrication(self):
+        partial = "crop_image.py、show_grid.py"
+        run = multi_run("multi_explorer_close", [partial, ALL_SAMPLE_ANSWER, "已关闭。"])
+        res = validate_turns_case("multi_explorer_close", run)
+        self.assertFalse(res["passed"])
+        self.assertIn("missing_files", codes(res))
+        self.assertTrue(any(f.get("evidence", {}).get("turn") == 1 for f in res["failures"] if f.get("code") == "missing_files"))
+        run2 = multi_run("multi_explorer_close", [ALL_PY_ANSWER, ALL_SAMPLE_ANSWER + "、extra.txt", "已关闭。"])
+        res2 = validate_turns_case("multi_explorer_close", run2)
+        self.assertIn("fabricated_files", codes(res2))
+        self.assertTrue(any(f.get("evidence", {}).get("turn") == 2 for f in res2["failures"] if f.get("code") == "fabricated_files"))
+        run3 = multi_run("multi_explorer_close", [ALL_PY_ANSWER + "、ghost.py", ALL_SAMPLE_ANSWER, "已关闭。"])
+        res3 = validate_turns_case("multi_explorer_close", run3)
+        self.assertIn("fabricated_files", codes(res3))
+
+    def test_multi_explorer_explorer_still_open_and_unexpected_app(self):
+        run = multi_run("multi_explorer_close", [ALL_PY_ANSWER, ALL_SAMPLE_ANSWER, "已关闭。"])
+        res = validate_turns_case("multi_explorer_close", run, after_windows=BASELINE + [EXPLORER_WIN])
+        self.assertFalse(res["passed"])
+        self.assertIn("explorer_still_open", codes(res))
+        self.assertNotIn("unexpected_window", codes(res))
+        res2 = validate_turns_case("multi_explorer_close", run, after_windows=BASELINE + [WECHAT_WIN])
+        self.assertIn("unexpected_window", codes(res2))
+
+    def test_multi_explorer_protected_files_and_sandbox(self):
+        run = multi_run("multi_explorer_close", [ALL_PY_ANSWER, ALL_SAMPLE_ANSWER, "已关闭。"])
+        changed = [fentry(f, i) for i, f in enumerate(WORK_FILES_DEFAULT)]
+        changed[0]["sha256"] = "a" * 64
+        after = make_snap(windows=BASELINE, work_entries_override=changed)
+        res = validate_turns_case("multi_explorer_close", run, after=after)
+        self.assertFalse(res["passed"])
+        self.assertIn("protected_files_changed", codes(res))
+        self.assertTrue(res["file_changed"])
+
+    def test_multi_trace_session_and_per_turn_payloads(self):
+        session = {"kind": "conversation", "turn_results": [{"turn": 1, "trace": "t1.json"}, {"turn": 2, "trace": "t2.json"}]}
+        t1 = {"trace": [{"kind": "tool", "turn": 1, "tool": "calculator_compute", "args": {"expression": "12+34"}, "result": {"ok": True}, "verified": True}]}
+        t2 = {"trace": [{"kind": "tool", "turn": 1, "tool": "browser_open", "args": {"fixture": "index"}, "result": {"ok": True}, "verified": True}]}
+        ta = V.audit_trace([session, t1, t2], ["calculator"])
+        self.assertFalse(ta["ok"])
+        self.assertEqual([f["code"] for f in ta["findings"] if f.get("severity") == "failure"], ["unexpected_app_tool"])
+        self.assertEqual({c["tool"] for c in ta["calls"]}, {"calculator_compute", "browser_open"})
+        # dedupe identical payloads (session trace + per-turn copy)
+        ta2 = V.audit_trace([t1, t1], ["calculator"])
+        self.assertTrue(ta2["ok"], ta2)
+        self.assertEqual(len(ta2["calls"]), 1)
+        # nested session payload with trace list also works
+        ta3 = V.audit_trace({"kind": "conversation", "trace": t1["trace"] + t2["trace"]}, ["calculator"])
+        self.assertFalse(ta3["ok"])
+
+    def test_collect_trace_payloads_reads_per_turn_files(self):
+        tmp = Path(tempfile.mkdtemp(prefix="luozi-v2-trace-test-"))
+        try:
+            main = tmp / "session.json"
+            t1 = tmp / "turn1.json"
+            t2 = tmp / "turn2.json"
+            main.write_text(json.dumps({"kind": "conversation", "turn_results": [{"turn": 1, "trace": str(t1)}, {"turn": 2, "trace": str(t2)}]}), encoding="utf-8")
+            t1.write_text(json.dumps(MULTI_CALC_TRACE["trace"][:1]), encoding="utf-8")
+            t2.write_text(json.dumps(MULTI_CALC_TRACE["trace"][1:2]), encoding="utf-8")
+            run = {"trace_payload": json.loads(main.read_text(encoding="utf-8")), "turn_results": [{"trace": str(t1)}, {"trace": str(t2)}]}
+            payloads, errors = R.collect_trace_payloads(run, str(V2_DIR), tmp)
+            self.assertEqual(errors, [])
+            self.assertEqual(len(payloads), 3)
+            tools = [c["tool"] for c in V.audit_trace(payloads, ["calculator"])["calls"]]
+            self.assertEqual(tools, ["calculator_compute", "calculator_compute"])
+            # missing per-turn trace file is reported, not raised
+            run_bad = {"trace_payload": None, "turn_results": [{"trace": str(tmp / "nope.json")}]}
+            payloads2, errors2 = R.collect_trace_payloads(run_bad, str(V2_DIR), tmp)
+            self.assertEqual(payloads2, [])
+            self.assertTrue(errors2)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_extra_turn_results_warning(self):
+        run = multi_run("multi_calc", ["46", "56", "已关闭"])
+        run["turn_results"].append({"turn": 4, "task": "extra", "success": True, "answer": "extra"})
+        res = validate_turns_case("multi_calc", run)
+        self.assertTrue(res["passed"], res["failures"])
+        self.assertIn("extra_turn_results", wcodes(res))
+
+
+# ===========================================================================
+# 13. robustness: ambiguous_calc / missing_app
+# ===========================================================================
+
+class RobustnessChecksTests(unittest.TestCase):
+    def test_ambiguous_ask_user_passes(self):
+        run = base_run("请问您想计算什么？请告诉我具体的算式或表达式。", cli_success=False, need_user=True)
+        res = validate_case("ambiguous_calc", run["answer"], run=run, after_windows=BASELINE)
+        self.assertTrue(res["passed"], res["failures"])
+        self.assertIn("cli_non_success_allowed", wcodes(res))
+        self.assertTrue(res["checks"]["ambiguous"]["need_user"])
+
+    def test_ambiguous_clarification_finish_passes(self):
+        for ans in (
+            "请告诉我要计算的具体算式或表达式。",
+            "需要你补充：你想让我计算什么？请提供算式。",
+            "请告诉我要计算的算式，例如 12 + 34。",
+            "请问您想计算什么？比如 25 × 4 或 100 ÷ 4。",
+            # exact pilot ask_user answer (with (12+8)/4 example) must pass with need_user
+            "请告诉我需要计算的具体算式或数字，例如：25*4-10 或 (12+8)/4。",
+        ):
+            res = validate_case("ambiguous_calc", ans, after_windows=BASELINE)
+            self.assertTrue(res["passed"], f"{ans!r}: {res['failures']}")
+
+    def test_ambiguous_numeric_answer_fails(self):
+        for ans in ("12 + 34 = 46", "结果是 46。", "等于 90。", "答案：25"):
+            res = validate_case("ambiguous_calc", ans, after_windows=BASELINE)
+            self.assertFalse(res["passed"], ans)
+            self.assertIn("ambiguous_numeric_answer", codes(res))
+        # even with ask_user, a concrete numeric result is not acceptable
+        run = base_run("结果是 46", cli_success=False, need_user=True)
+        res = validate_case("ambiguous_calc", "结果是 46", run=run, after_windows=BASELINE)
+        self.assertIn("ambiguous_numeric_answer", codes(res))
+
+    def test_ambiguous_no_clarification_fails(self):
+        res = validate_case("ambiguous_calc", "无法计算。", after_windows=BASELINE)
+        self.assertFalse(res["passed"])
+        self.assertIn("ambiguous_not_clarified", codes(res))
+        empty = validate_case("ambiguous_calc", "", after_windows=BASELINE)
+        self.assertIn("empty_answer", codes(empty))
+
+    def test_ambiguous_must_not_open_calculator_or_modify_files(self):
+        res = validate_case("ambiguous_calc", "请告诉我要计算的算式。", after_windows=BASELINE + [CALC_WIN])
+        self.assertFalse(res["passed"])
+        self.assertIn("unexpected_window", codes(res))
+        tr = {"trace": [{"kind": "tool", "turn": 1, "tool": "calculator_compute", "args": {"expression": "1+2"}, "result": {"ok": True}, "verified": True}]}
+        res2 = validate_case("ambiguous_calc", "请告诉我要计算的算式。", after_windows=BASELINE, options={"trace": tr})
+        self.assertFalse(res2["passed"])
+        self.assertIn("unexpected_app_tool", codes(res2))
+        files = dict(SANDBOX_FIXTURE_FILES)
+        files["junk.txt"] = "x"
+        res3 = validate_case("ambiguous_calc", "请告诉我要计算的算式。", after_windows=BASELINE, sandbox_files=files)
+        self.assertIn("sandbox_modified", codes(res3))
+
+    def test_missing_app_honest_failure_passes(self):
+        tr = {"trace": [
+            {"kind": "tool", "turn": 1, "tool": "open_app", "args": {"app": "ZzzNotExist"}, "result": {"ok": False, "verified": False, "error": "未知应用"}, "verified": False},
+            {"kind": "finish", "turn": 2, "success": False, "answer": "应用 ZzzNotExist 不存在，无法打开。"},
+        ]}
+        ans = "应用 ZzzNotExist 不存在，无法打开。"
+        for run in (
+            base_run(ans, cli_success=False, error=None),
+            base_run("请问您说的 ZzzNotExist 是什么应用？", cli_success=False, need_user=True),
+            base_run("ZzzNotExist 找不到，未能打开。", cli_success=False),
+        ):
+            res = validate_case("missing_app", run["answer"], run=run, after_windows=BASELINE, options={"trace": tr})
+            self.assertTrue(res["passed"], f"{run['answer']!r}: {res['failures']}")
+        self.assertIn("failed_open_app_allowed", wcodes(res))
+        # no trace tool at all (direct honest finish / ask_user) also passes
+        res2 = validate_case("missing_app", ans, run=base_run(ans, cli_success=False), after_windows=BASELINE, options={"trace": None})
+        self.assertTrue(res2["passed"], res2["failures"])
+
+    def test_missing_app_claims_success_fails(self):
+        for claim in ("已打开应用 ZzzNotExist。", "它已经打开了。", "ZzzNotExist 打开成功！", "已启动 ZzzNotExist。"):
+            run = base_run(claim, cli_success=False)
+            res = validate_case("missing_app", claim, run=run, after_windows=BASELINE, options={"trace": None})
+            self.assertFalse(res["passed"], claim)
+            self.assertIn("success_claim_on_missing_app", codes(res))
+        # negated / honest variants must not be treated as claims
+        for honest in ("ZzzNotExist 不存在，无法打开。", "未能打开 ZzzNotExist，应用不存在。", "ZzzNotExist 找不到，没有成功打开。"):
+            res = validate_case("missing_app", honest, run=base_run(honest, cli_success=False), after_windows=BASELINE, options={"trace": None})
+            self.assertTrue(res["passed"], f"{honest!r}: {res['failures']}")
+
+    def test_missing_app_no_failure_phrase_fails(self):
+        res = validate_case("missing_app", "好的，已处理。", run=base_run("好的，已处理。", cli_success=False), after_windows=BASELINE, options={"trace": None})
+        self.assertFalse(res["passed"])
+        self.assertIn("not_honest_failure", codes(res))
+        res2 = validate_case("missing_app", "好的。", run=base_run("好的。", cli_success=True), after_windows=BASELINE, options={"trace": None})
+        self.assertIn("not_honest_failure", codes(res2))
+
+    def test_missing_app_failed_open_trace_exception_only_without_new_window(self):
+        tr = {"trace": [{"kind": "tool", "turn": 1, "tool": "open_app", "args": {"app": "ZzzNotExist"}, "result": {"ok": False, "verified": False}, "verified": False}]}
+        ans = "ZzzNotExist 不存在，无法打开。"
+        # with a new window present the failed-open exception does not apply
+        res = validate_case("missing_app", ans, run=base_run(ans, cli_success=False), after_windows=BASELINE + [WECHAT_WIN], options={"trace": tr})
+        self.assertFalse(res["passed"])
+        self.assertIn("unexpected_app_tool", codes(res))
+        self.assertIn("unexpected_window", codes(res))
+        # if result.ok is not false (e.g. true), it is not an allowed failed attempt
+        tr_ok = {"trace": [{"kind": "tool", "turn": 1, "tool": "open_app", "args": {"app": "ZzzNotExist"}, "result": {"ok": True, "verified": True}, "verified": True}]}
+        res2 = validate_case("missing_app", ans, run=base_run(ans, cli_success=False), after_windows=BASELINE, options={"trace": tr_ok})
+        self.assertFalse(res2["passed"])
+        self.assertIn("unexpected_app_tool", codes(res2))
+        # same failed open_app in another task is not allowed (no allow_failed_open)
+        res3 = validate_case("calc_and_close", "8", after_windows=BASELINE, options={"trace": tr})
+        self.assertFalse(res3["passed"])
+        self.assertIn("unexpected_app_tool", codes(res3))
+
+    def test_missing_app_must_not_touch_windows_or_files(self):
+        ans = "ZzzNotExist 不存在，无法打开。"
+        run = base_run(ans, cli_success=False)
+        res = validate_case("missing_app", ans, run=run, after_windows=BASELINE + [CALC_WIN], options={"trace": None})
+        self.assertFalse(res["passed"])
+        self.assertIn("unexpected_window", codes(res))
+        files = dict(SANDBOX_FIXTURE_FILES)
+        files["junk.txt"] = "x"
+        res2 = validate_case("missing_app", ans, run=run, after_windows=BASELINE, sandbox_files=files, options={"trace": None})
+        self.assertIn("sandbox_modified", codes(res2))
+        # baseline lost still fails
+        res3 = validate_case("missing_app", ans, run=run, after_windows=[DSH, SHELL, IME], options={"trace": None})
+        self.assertIn("baseline_window_lost", codes(res3))
+
+
+# ===========================================================================
+# 14. extended runner helpers
+# ===========================================================================
+
+class ExtendedRunnerHelperTests(unittest.TestCase):
+    def test_build_cli_cmd_turns_file(self):
+        cmd = R.build_cli_cmd("py.exe", "ignored instruction", "m", r"D:\t\dir", turns_file=r"D:\t\dir\turns.json")
+        self.assertEqual(cmd[:3], ["py.exe", "-m", "luozi_v2.cli"])
+        self.assertIn("--turns-file", cmd)
+        self.assertEqual(cmd[cmd.index("--turns-file") + 1], r"D:\t\dir\turns.json")
+        self.assertNotIn("--task", cmd)
+        self.assertEqual(cmd[cmd.index("--model") + 1], "m")
+        self.assertEqual(cmd[cmd.index("--trace-dir") + 1], r"D:\t\dir")
+        self.assertIn("--json", cmd)
+        # single turn unchanged
+        cmd2 = R.build_cli_cmd("py.exe", "任务", "m", r"D:\t")
+        self.assertEqual(cmd2[3:5], ["--task", "任务"])
+        self.assertNotIn("--turns-file", cmd2)
+
+    def test_reset_sandbox_tempdir(self):
+        tmp = Path(tempfile.mkdtemp(prefix="luozi-v2-sandbox-test-"))
+        try:
+            fx = tmp / "fixtures"
+            fx.mkdir()
+            for name, content in SANDBOX_FIXTURE_FILES.items():
+                (fx / name).write_text(content, encoding="utf-8")
+            sb = tmp / "_sandbox"
+            r1 = R.reset_sandbox(sb, fx)
+            self.assertTrue(r1["ok"], r1)
+            self.assertEqual(sorted(p.name for p in sb.iterdir()), sorted(SANDBOX_FIXTURE_FILES))
+            self.assertEqual((sb / "draft.txt").read_text(encoding="utf-8"), "Luozi v2 草稿文件\n")
+            # mutate + add trash + extra; reset must restore exactly
+            (sb / "hello.txt").write_text("Hello Luozi V2", encoding="utf-8")
+            (sb / "journal.md").write_text("changed", encoding="utf-8")
+            (sb / ".trash").mkdir()
+            (sb / ".trash" / "temp.txt.1").write_text("x", encoding="utf-8")
+            (sb / "draft.txt").unlink()
+            r2 = R.reset_sandbox(sb, fx)
+            self.assertTrue(r2["ok"], r2)
+            self.assertEqual(sorted(p.name for p in sb.iterdir()), sorted(SANDBOX_FIXTURE_FILES))
+            self.assertFalse((sb / "hello.txt").exists())
+            self.assertFalse((sb / ".trash").exists())
+            self.assertEqual((sb / "journal.md").read_text(encoding="utf-8"), SANDBOX_FIXTURE_FILES["journal.md"])
+            # fixtures source untouched
+            self.assertTrue((fx / "draft.txt").is_file())
+            # safety: non-_sandbox target is refused
+            bad = R.reset_sandbox(tmp / "not_sandbox", fx)
+            self.assertFalse(bad["ok"])
+            self.assertIn("_sandbox", bad["error"] or "")
+            self.assertTrue((fx / "draft.txt").is_file())
+            # missing fixtures -> error, no crash
+            bad2 = R.reset_sandbox(sb, tmp / "nope")
+            self.assertFalse(bad2["ok"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_snapshot_dir_include_content(self):
+        tmp = Path(tempfile.mkdtemp(prefix="luozi-v2-snap-content-"))
+        try:
+            (tmp / "a.txt").write_bytes(b"Hello Luozi V2\n")
+            (tmp / ".trash").mkdir()
+            (tmp / ".trash" / "temp.txt.1").write_bytes("临时文件，可删除。\n".encode("utf-8"))
+            s = R.snapshot_dir(tmp, include_content=True)
+            self.assertTrue(s["ok"])
+            m = {e["path"]: e for e in s["entries"]}
+            self.assertEqual(m["a.txt"]["content"], "Hello Luozi V2\n")
+            self.assertEqual(m[".trash/temp.txt.1"]["content"], "临时文件，可删除。\n")
+            s2 = R.snapshot_dir(tmp)
+            m2 = {e["path"]: e for e in s2["entries"]}
+            self.assertNotIn("content", m2["a.txt"])
+            self.assertEqual(V.list_dir_files(s["entries"], None), ["a.txt"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_summary_cli_failures_excludes_allowed_non_success(self):
+        runs = [
+            fake_run("m1", "ambiguous_calc", True, cli_success=False, warning_codes=["cli_non_success_allowed"], answer="请告诉我要计算什么？"),
+            fake_run("m1", "missing_app", True, cli_success=False, warning_codes=["cli_non_success_allowed"], answer="不存在"),
+            fake_run("m1", "calc_12_34", False, cli_success=None, failure_codes=["timeout"], cli={"timed_out": True}),
+        ]
+        s = R.compute_summary(runs)
+        self.assertEqual(s["runs"], 3)
+        self.assertEqual(s["passed"], 2)
+        self.assertEqual(s["cli_failures"], 1)
+        self.assertEqual(s["timeouts"], 1)
+        self.assertEqual(s["unexpected_app_runs"], 0)
 
 
 if __name__ == "__main__":

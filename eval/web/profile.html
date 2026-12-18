@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>个人资料 - 评测商城</title>
+<style>body{font-family:Segoe UI,Microsoft YaHei,sans-serif;max-width:680px;margin:40px auto;line-height:1.7}h1{color:#2563eb}.card{border:1px solid #ddd;border-radius:10px;padding:16px;margin:12px 0}label{display:block;margin:8px 0}input,select,button{padding:8px 10px;margin:4px;font-size:15px}#saved{color:#047857;font-weight:600}.err{color:#b91c1c}</style></head>
+<body><h1>个人资料</h1><div class="card"><label>姓名：<input id="name" placeholder="请输入姓名"></label><label>邮箱：<input id="email" placeholder="name@example.com"></label><label>城市：<select id="city"><option value="">请选择城市</option><option value="北京">北京</option><option value="上海">上海</option><option value="广州">广州</option></select></label><label><input id="agree" type="checkbox"> 同意接收评测通知</label><button id="save" type="button">保存资料</button><div id="error" class="err"></div><div id="saved"></div></div><p><a href="index.html">返回商城</a></p>
+<script>
+document.getElementById('save').addEventListener('click',function(){
+ var n=document.getElementById('name').value.trim(), e=document.getElementById('email').value.trim(), c=document.getElementById('city').value, a=document.getElementById('agree').checked, err=document.getElementById('error'), out=document.getElementById('saved'); err.textContent=''; out.textContent='';
+ if(!n||!e||!c){err.textContent='请填写姓名、邮箱和城市。';return;}
+ if(e.indexOf('@')<1){err.textContent='邮箱格式不正确。';return;}
+ out.textContent='保存成功：'+n+' / '+e+' / '+c+'；同意通知：'+(a?'是':'否');
+});
+</script></body></html>

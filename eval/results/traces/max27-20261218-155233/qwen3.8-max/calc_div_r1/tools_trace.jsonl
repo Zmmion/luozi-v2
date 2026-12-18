@@ -1,0 +1,1 @@
+{"ts": "2026-12-18T15:53:51.423", "tool": "calculator_compute", "args": {"expression": "100/4"}, "ok": true, "verified": true, "summary": "计算器计算 100/4：显示 25，与期望 25 一致（已核验）", "error": null, "elapsed_ms": 1297}

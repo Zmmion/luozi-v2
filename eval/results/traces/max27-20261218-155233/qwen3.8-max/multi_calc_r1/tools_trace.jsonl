@@ -1,0 +1,4 @@
+{"ts": "2026-12-18T16:00:47.784", "tool": "open_app", "args": {"app": "计算器"}, "ok": true, "verified": true, "summary": "已启动计算器并验证前台窗口「计算器」（hwnd=3211754）", "error": null, "elapsed_ms": 504}
+{"ts": "2026-12-18T16:00:51.917", "tool": "calculator_compute", "args": {"expression": "12+34"}, "ok": true, "verified": true, "summary": "计算器计算 12+34：显示 46，与期望 46 一致（已核验）", "error": null, "elapsed_ms": 789}
+{"ts": "2026-12-18T16:01:02.875", "tool": "calculator_compute", "args": {"expression": "7*8"}, "ok": true, "verified": true, "summary": "计算器计算 7*8：显示 56，与期望 56 一致（已核验）", "error": null, "elapsed_ms": 715}
+{"ts": "2026-12-18T16:01:10.747", "tool": "close_app", "args": {"app": "计算器", "owned_only": true}, "ok": true, "verified": true, "summary": "已关闭计算器窗口 1 个（hwnd=3211754）；验证无残留可见窗口", "error": null, "elapsed_ms": 81}

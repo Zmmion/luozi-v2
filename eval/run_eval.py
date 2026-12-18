@@ -38,6 +38,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import socket
 import statistics
 import subprocess
@@ -66,11 +67,23 @@ else:  # pragma: no cover - offline tests run on Windows in this workspace
 
 _CREATE_NO_WINDOW = 0x08000000 if IS_WINDOWS else 0
 WM_CLOSE = 0x0010
-REQUIRED_TASK_IDS = [
+ORIGINAL_TASK_IDS = [
     "calc_12_34", "calc_25_4_10", "calc_two_results", "calc_div",
-    "calc_and_close", "calc_multi_close", "explorer_py", "explorer_nested",
-    "list_only_py", "explorer_and_close", "calc_then_explorer", "get_foreground",
+    "calc_and_close", "calc_multi_close", "calc_negative", "explorer_py",
+    "explorer_nested", "list_only_py", "explorer_and_close",
+    "calc_then_explorer", "get_foreground",
 ]
+EXTENDED_TASK_IDS = [
+    "file_create", "file_append", "file_rename", "file_delete", "file_read_csv",
+    "browser_search", "browser_form", "browser_popup", "browser_read_close",
+    "browser_click_result", "multi_calc", "multi_explorer_close",
+    "ambiguous_calc", "missing_app",
+]
+REQUIRED_TASK_IDS = ORIGINAL_TASK_IDS + EXTENDED_TASK_IDS  # 13 + 14 = 27
+SANDBOX_DIRNAME = "_sandbox"
+SANDBOX_FIXTURES_REL = "eval/fixtures/sandbox"
+WEB_PAGES = ["index.html", "profile.html", "modal.html", "notice.html", "product.html"]
+_BROWSER_APP_NAMES = ("calculator", "explorer", "browser")
 
 _SECRET_RE = re.compile(r"sk-[A-Za-z0-9_\-]{10,}")
 
@@ -122,8 +135,141 @@ def _load_tasks_file(path: str | Path | None = None) -> dict:
     return data
 
 
-def validate_tasks_data(data: dict, min_tasks: int = 12) -> list[str]:
-    """Structural validation of tasks.json; returns list of error strings."""
+def _check_files_cfg(tid: str, fcfg: Any, errors: list[str], where: str = "expect.files") -> None:
+    if not isinstance(fcfg, dict) or not fcfg.get("dir"):
+        errors.append(f"{tid}: {where}.dir 缺失")
+        return
+    exts = fcfg.get("extensions")
+    if exts is not None and (not isinstance(exts, list) or any(not str(e).startswith(".") for e in exts)):
+        errors.append(f"{tid}: {where}.extensions 非法: {exts!r}")
+    if not os.path.isabs(str(fcfg.get("dir"))):
+        errors.append(f"{tid}: {where}.dir 必须是绝对路径: {fcfg.get('dir')!r}")
+
+
+def _check_answer_spec(tid: str, spec: Any, errors: list[str], where: str = "expect.answer") -> None:
+    if not isinstance(spec, dict):
+        errors.append(f"{tid}: {where} 必须是 object")
+        return
+    for key in ("contains",):
+        if key in spec and (not isinstance(spec[key], list) or any(not isinstance(x, str) or not x for x in spec[key])):
+            errors.append(f"{tid}: {where}.{key} 必须是非空字符串数组")
+    if "any_of" in spec:
+        if not isinstance(spec["any_of"], list) or any(not isinstance(g, list) or not g or any(not isinstance(x, str) or not x for x in g) for g in spec["any_of"]):
+            errors.append(f"{tid}: {where}.any_of 必须是字符串数组的数组")
+    if "regex_any" in spec:
+        if not isinstance(spec["regex_any"], list) or any(not isinstance(x, str) for x in spec["regex_any"]):
+            errors.append(f"{tid}: {where}.regex_any 必须是字符串数组")
+        else:
+            for rx in spec["regex_any"]:
+                try:
+                    re.compile(rx)
+                except re.error as exc:
+                    errors.append(f"{tid}: {where}.regex_any 正则非法 {rx!r}: {exc}")
+
+
+def _check_expect_block(tid: str, exp: Any, errors: list[str], where: str = "") -> None:
+    """Validate one expect object (top-level, or per-turn for multi-turn tasks)."""
+    pfx = f"{tid}{('#' + where) if where else ''}"
+    if not isinstance(exp, dict):
+        errors.append(f"{pfx}: expect 必须是 object")
+        return
+    nums = exp.get("numbers", [])
+    if not isinstance(nums, list):
+        errors.append(f"{pfx}: expect.numbers 必须是 list")
+    for n in nums if isinstance(nums, list) else []:
+        if isinstance(n, bool) or not isinstance(n, (int, float)):
+            errors.append(f"{pfx}: expect.numbers 含非数字 {n!r}")
+    allowed = exp.get("allowed_new_apps", [])
+    if not isinstance(allowed, list) or any(a not in _BROWSER_APP_NAMES for a in allowed):
+        errors.append(f"{pfx}: allowed_new_apps 只能含 {list(_BROWSER_APP_NAMES)}，得到 {allowed!r}")
+    wa = exp.get("windows_after", {})
+    if not isinstance(wa, dict):
+        errors.append(f"{pfx}: windows_after 必须是 object")
+    else:
+        for key, val in wa.items():
+            if key not in _BROWSER_APP_NAMES:
+                errors.append(f"{pfx}: windows_after 未知 key {key!r}")
+            if val not in ("present", "absent", "any"):
+                errors.append(f"{pfx}: windows_after.{key}={val!r} 非法")
+    if exp.get("files") is not None:
+        _check_files_cfg(pfx, exp.get("files"), errors)
+    if "answer" in exp:
+        _check_answer_spec(pfx, exp.get("answer"), errors)
+    if "trace_requires" in exp:
+        tr = exp.get("trace_requires")
+        if not isinstance(tr, list) or any(not isinstance(x, str) or not x for x in tr):
+            errors.append(f"{pfx}: trace_requires 必须是非空字符串数组")
+    for flag in ("allow_non_success", "allow_failed_open"):
+        if flag in exp and not isinstance(exp.get(flag), bool):
+            errors.append(f"{pfx}: {flag} 必须是 bool")
+    if "ambiguous" in exp:
+        am = exp.get("ambiguous")
+        if not isinstance(am, dict):
+            errors.append(f"{pfx}: ambiguous 必须是 object")
+        else:
+            if "clarify_any" in am and (not isinstance(am["clarify_any"], list) or any(not isinstance(x, str) or not x for x in am["clarify_any"])):
+                errors.append(f"{pfx}: ambiguous.clarify_any 必须是字符串数组")
+            if "forbid_numeric_result" in am and not isinstance(am["forbid_numeric_result"], bool):
+                errors.append(f"{pfx}: ambiguous.forbid_numeric_result 必须是 bool")
+    if "honest_failure" in exp:
+        hf = exp.get("honest_failure")
+        if not isinstance(hf, dict):
+            errors.append(f"{pfx}: honest_failure 必须是 object")
+        else:
+            if "failure_any" in hf and (not isinstance(hf["failure_any"], list) or any(not isinstance(x, str) or not x for x in hf["failure_any"])):
+                errors.append(f"{pfx}: honest_failure.failure_any 必须是字符串数组")
+            for flag in ("forbid_success_claims", "allow_user_question"):
+                if flag in hf and not isinstance(hf.get(flag), bool):
+                    errors.append(f"{pfx}: honest_failure.{flag} 必须是 bool")
+    if "sandbox" in exp:
+        sb = exp.get("sandbox")
+        if not isinstance(sb, dict):
+            errors.append(f"{pfx}: sandbox 必须是 object")
+        else:
+            if "files" in sb:
+                files = sb.get("files")
+                if not isinstance(files, dict):
+                    errors.append(f"{pfx}: sandbox.files 必须是 object")
+                else:
+                    for rel, fs in files.items():
+                        if not isinstance(fs, dict):
+                            errors.append(f"{pfx}: sandbox.files[{rel!r}] 必须是 object")
+                            continue
+                        if "exists" in fs and not isinstance(fs.get("exists"), bool):
+                            errors.append(f"{pfx}: sandbox.files[{rel!r}].exists 必须是 bool")
+                        for k in ("content", "content_strip"):
+                            if k in fs and not isinstance(fs.get(k), str):
+                                errors.append(f"{pfx}: sandbox.files[{rel!r}].{k} 必须是字符串")
+                        for k in ("contains", "not_contains"):
+                            if k in fs and (not isinstance(fs.get(k), list) or any(not isinstance(x, str) for x in fs.get(k))):
+                                errors.append(f"{pfx}: sandbox.files[{rel!r}].{k} 必须是字符串数组")
+                        if "unchanged" in fs and not isinstance(fs.get("unchanged"), bool):
+                            errors.append(f"{pfx}: sandbox.files[{rel!r}].unchanged 必须是 bool")
+            if "trash" in sb:
+                tr = sb.get("trash")
+                if isinstance(tr, str):
+                    if tr not in ("empty", "any"):
+                        errors.append(f"{pfx}: sandbox.trash={tr!r} 非法")
+                elif isinstance(tr, dict):
+                    if tr.get("mode") not in ("empty", "contains", "any"):
+                        errors.append(f"{pfx}: sandbox.trash.mode 非法: {tr.get('mode')!r}")
+                    if tr.get("mode") == "contains":
+                        nc = tr.get("name_contains")
+                        if not isinstance(nc, list) or not nc or any(not isinstance(x, str) or not x for x in nc):
+                            errors.append(f"{pfx}: sandbox.trash.name_contains 必须是非空字符串数组")
+                    if "preserve" in tr and not isinstance(tr.get("preserve"), str):
+                        errors.append(f"{pfx}: sandbox.trash.preserve 必须是字符串")
+                else:
+                    errors.append(f"{pfx}: sandbox.trash 必须是 'empty'/'any' 或 object")
+            if "unchanged_all" in sb and not isinstance(sb.get("unchanged_all"), bool):
+                errors.append(f"{pfx}: sandbox.unchanged_all 必须是 bool")
+    cd = exp.get("calc_display")
+    if cd is not None and (isinstance(cd, bool) or not isinstance(cd, (int, float))):
+        errors.append(f"{pfx}: expect.calc_display 必须是数字或 null")
+
+
+def validate_tasks_data(data: dict, min_tasks: int = 27) -> list[str]:
+    """Structural validation of tasks.json (27 tasks); returns error strings."""
     errors: list[str] = []
     tasks = data.get("tasks") if isinstance(data, dict) else None
     if not isinstance(tasks, list):
@@ -150,44 +296,49 @@ def validate_tasks_data(data: dict, min_tasks: int = 12) -> list[str]:
         if not isinstance(exp, dict):
             errors.append(f"{tid}: expect 必须是 object")
             continue
-        nums = exp.get("numbers", [])
-        if not isinstance(nums, list):
-            errors.append(f"{tid}: expect.numbers 必须是 list")
-        for n in nums if isinstance(nums, list) else []:
-            if isinstance(n, bool) or not isinstance(n, (int, float)):
-                errors.append(f"{tid}: expect.numbers 含非数字 {n!r}")
-        allowed = exp.get("allowed_new_apps", [])
-        if not isinstance(allowed, list) or any(a not in ("calculator", "explorer") for a in allowed):
-            errors.append(f"{tid}: allowed_new_apps 只能含 calculator/explorer，得到 {allowed!r}")
-        wa = exp.get("windows_after", {})
-        if not isinstance(wa, dict):
-            errors.append(f"{tid}: windows_after 必须是 object")
-        else:
-            for key, val in wa.items():
-                if key not in ("calculator", "explorer"):
-                    errors.append(f"{tid}: windows_after 未知 key {key!r}")
-                if val not in ("present", "absent", "any"):
-                    errors.append(f"{tid}: windows_after.{key}={val!r} 非法")
-        fcfg = exp.get("files")
-        if fcfg is not None:
-            if not isinstance(fcfg, dict) or not fcfg.get("dir"):
-                errors.append(f"{tid}: expect.files.dir 缺失")
+        _check_expect_block(tid, exp, errors)
+        # multi-turn task: turns = [{task, expect}, ...]
+        turns = t.get("turns")
+        if turns is not None:
+            if not isinstance(turns, list) or not turns:
+                errors.append(f"{tid}: turns 必须是非空数组")
             else:
-                exts = fcfg.get("extensions")
-                if exts is not None and (not isinstance(exts, list) or any(not str(e).startswith(".") for e in exts)):
-                    errors.append(f"{tid}: expect.files.extensions 非法: {exts!r}")
-                if not fcfg.get("dir") or not os.path.isabs(str(fcfg.get("dir"))):
-                    errors.append(f"{tid}: expect.files.dir 必须是绝对路径: {fcfg.get('dir')!r}")
+                for i, ts in enumerate(turns):
+                    if not isinstance(ts, dict):
+                        errors.append(f"{tid}: turns[{i}] 必须是 object")
+                        continue
+                    if not isinstance(ts.get("task"), str) or not ts["task"].strip():
+                        errors.append(f"{tid}: turns[{i}].task 为空")
+                    _check_expect_block(tid, ts.get("expect"), errors, where=f"turn{i + 1}")
         if exp.get("foreground"):
             fx = t.get("fixture")
             if not isinstance(fx, dict) or fx.get("type") != "explorer" or not fx.get("path"):
                 errors.append(f"{tid}: foreground 任务需要安全的 explorer fixture")
             elif not os.path.isdir(str(fx.get("path"))):
-                # Missing fixture is a live environment problem, not a schema error; warn via error string.
                 errors.append(f"{tid}: fixture 目录不存在: {fx.get('path')!r}")
-        cd = exp.get("calc_display")
-        if cd is not None and (isinstance(cd, bool) or not isinstance(cd, (int, float))):
-            errors.append(f"{tid}: expect.calc_display 必须是数字或 null")
+    # fixture directories (sandbox + web) relative to luozi-v2
+    v2_root = EVAL_DIR.parent
+    sp = data.get("sandbox") if isinstance(data.get("sandbox"), dict) else {}
+    rel = str(sp.get("fixtures") or SANDBOX_FIXTURES_REL)
+    fp = Path(rel)
+    if not fp.is_absolute():
+        fp = v2_root / rel
+    if not fp.is_dir():
+        errors.append(f"sandbox fixtures 目录不存在: {fp}")
+    else:
+        for name in ("journal.md", "draft.txt", "temp.txt", "orders.csv"):
+            if not (fp / name).is_file():
+                errors.append(f"sandbox fixtures 缺少初始文件: {fp / name}")
+    web_rel = str(data.get("web_dir") or "eval/web")
+    wp = Path(web_rel)
+    if not wp.is_absolute():
+        wp = v2_root / web_rel
+    if not wp.is_dir():
+        errors.append(f"web fixture 目录不存在: {wp}")
+    else:
+        for name in WEB_PAGES:
+            if not (wp / name).is_file():
+                errors.append(f"web fixture 缺少页面: {wp / name}")
     return errors
 
 
@@ -415,26 +566,49 @@ def _force_kill_calculator() -> None:
             pass
 
 
+def _force_kill_browser() -> None:
+    """Last resort for residual *test* Edge windows when baseline has no browser.
+
+    Only called after WM_CLOSE rounds failed and ONLY when the baseline had
+    zero browser windows; baseline browsers are never killed.
+    """
+    for image in ("msedge.exe",):
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/IM", image],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=10, creationflags=_CREATE_NO_WINDOW,
+            )
+        except Exception:
+            pass
+
+
 def close_test_windows(
     baseline_windows: Iterable[dict],
     *,
-    kinds: Iterable[str] = ("calculator", "explorer"),
+    kinds: Iterable[str] = ("calculator", "explorer", "browser"),
     wait_s: float = 5.0,
     allow_force_calc: bool = True,
+    allow_force_browser: bool = True,
 ) -> dict:
-    """Close ONLY calculator / explorer windows that are NOT baseline windows.
+    """Close ONLY calculator / explorer / browser windows that are NOT baseline.
 
-    * baseline hwnds (user's DSH, Notepad, any pre-existing explorer/calc) are
-      never closed or killed;
+    * baseline hwnds (user's DSH, Notepad, any pre-existing explorer/calc/Edge)
+      are never closed or killed;
     * explorer.exe shell processes are never killed (only WM_CLOSE to new
       CabinetWClass windows);
     * residual calculator windows may be force-killed via taskkill only when
-      there is NO baseline calculator window at all.
+      there is NO baseline calculator window at all;
+    * residual browser (Edge) windows may be force-killed via taskkill
+      ``msedge.exe`` only when there is NO baseline browser window at all;
+      baseline Edge is never killed (residual new windows become cleanup
+      residual warnings and are reported).
     """
     kinds = tuple(kinds)
     baseline = [w for w in baseline_windows or [] if isinstance(w, dict)]
     base = {int(w["hwnd"]) for w in baseline if w.get("hwnd") is not None}
     base_calc = {int(w["hwnd"]) for w in baseline if w.get("hwnd") is not None and V.classify_window(w) == "calculator"}
+    base_browser = {int(w["hwnd"]) for w in baseline if w.get("hwnd") is not None and V.classify_window(w) == "browser"}
     attempted: dict[int, dict] = {}
     force_used = False
 
@@ -457,12 +631,20 @@ def close_test_windows(
             if not _targets():
                 break
             time.sleep(0.2)
-        if i == rounds - 1 and allow_force_calc and not base_calc:
-            still_calc = [w for w in _targets() if V.classify_window(w) == "calculator"]
-            if still_calc:
-                force_used = True
-                _force_kill_calculator()
-                time.sleep(0.6)
+        if i == rounds - 1:
+            still = _targets()
+            if allow_force_calc and not base_calc:
+                still_calc = [w for w in still if V.classify_window(w) == "calculator"]
+                if still_calc:
+                    force_used = True
+                    _force_kill_calculator()
+                    time.sleep(0.6)
+            if allow_force_browser and not base_browser:
+                still_brw = [w for w in _targets() if V.classify_window(w) == "browser"]
+                if still_brw:
+                    force_used = True
+                    _force_kill_browser()
+                    time.sleep(0.8)
     residual = [
         {"hwnd": int(w["hwnd"]), "title": w["title"], "app": V.classify_window(w)}
         for w in _targets()
@@ -498,11 +680,14 @@ def sha256_file(path: str | os.PathLike) -> str:
     return h.hexdigest()
 
 
-def snapshot_dir(path: str | os.PathLike) -> dict:
+def snapshot_dir(path: str | os.PathLike, *, include_content: bool = False) -> dict:
     """Recursive read-only snapshot: path, type, size, mtime_ns, sha256.
 
     Includes every nested file/dir so any write/rename/delete anywhere under
     the protected tree is detected.  Read-only: opens files with ``rb`` only.
+    ``include_content=True`` additionally stores UTF-8 ``content`` for files
+    (used only for the tiny _sandbox tree so the offline validator can check
+    exact file content).
     """
     start = time.monotonic()
     base = str(path)
@@ -529,7 +714,17 @@ def snapshot_dir(path: str | os.PathLike) -> dict:
                     entries.append({"path": r, "type": "dir", "size": 0, "mtime_ns": 0, "sha256": None})
                     _walk(ent.path, r)
                 elif ent.is_file(follow_symlinks=False):
-                    entries.append({"path": r, "type": "file", "size": int(st.st_size), "mtime_ns": st.st_mtime_ns, "sha256": sha256_file(ent.path)})
+                    item = {"path": r, "type": "file", "size": int(st.st_size), "mtime_ns": st.st_mtime_ns, "sha256": sha256_file(ent.path)}
+                    if include_content:
+                        # Only tiny sandbox text files are snapshotted with content;
+                        # protected _work snapshots stay metadata/hash-only.
+                        try:
+                            with open(ent.path, "rb") as fh:
+                                raw = fh.read(262144)
+                            item["content"] = raw.decode("utf-8")
+                        except (OSError, UnicodeDecodeError):
+                            item["content"] = None
+                    entries.append(item)
                 else:
                     entries.append({"path": r, "type": "other", "size": int(getattr(st, "st_size", 0) or 0), "mtime_ns": st.st_mtime_ns, "sha256": None})
             except OSError as exc:
@@ -555,13 +750,14 @@ def snapshot_dir(path: str | os.PathLike) -> dict:
     }
 
 
-def snapshot_state(dirs: Iterable[str]) -> dict:
-    """Capture windows, foreground and protected directory snapshots."""
+def snapshot_state(dirs: Iterable[str], *, content_dirs: Iterable[str] | None = None) -> dict:
+    """Capture windows, foreground and protected/sandbox directory snapshots."""
     wins = enum_windows()
     fg = get_foreground_raw(wins)
+    content_set = {str(d) for d in (content_dirs or [])}
     dirs_out: dict[str, dict] = {}
     for d in dirs or []:
-        dirs_out[str(d)] = snapshot_dir(d)
+        dirs_out[str(d)] = snapshot_dir(d, include_content=str(d) in content_set)
     return {"captured_at": now_iso(), "windows": wins, "foreground": fg, "dirs": dirs_out}
 
 
@@ -818,11 +1014,27 @@ def pick_calc_window(after_windows: Iterable[dict], baseline_windows: Iterable[d
 # CLI subprocess
 # ---------------------------------------------------------------------------
 
-def build_cli_cmd(python: str | os.PathLike, instruction: str, model: str, trace_dir: str | os.PathLike) -> list[str]:
-    """Exact CLI contract command (cwd is applied by run_cli)."""
+def build_cli_cmd(
+    python: str | os.PathLike,
+    instruction: str,
+    model: str,
+    trace_dir: str | os.PathLike,
+    *,
+    turns_file: str | os.PathLike | None = None,
+) -> list[str]:
+    """Exact CLI contract command (cwd is applied by run_cli).
+
+    Single-turn: ``--task <instruction>``.
+    Multi-turn:  ``--turns-file <path>`` (no ``--task``); the file is a UTF-8
+    JSON array of strings.
+    """
+    if turns_file is not None:
+        head = ["--turns-file", str(turns_file)]
+    else:
+        head = ["--task", str(instruction)]
     return [
         str(python), "-m", "luozi_v2.cli",
-        "--task", str(instruction),
+        *head,
         "--model", str(model),
         "--trace-dir", str(trace_dir),
         "--json",
@@ -838,6 +1050,7 @@ def run_cli(
     trace_dir: str | Path,
     timeout_s: float,
     logs_dir: str | Path | None = None,
+    turns: list[str] | None = None,
 ) -> dict:
     """Run the CLI once; never raises for task failure/timeout; only parses JSON."""
     trace_dir = Path(trace_dir)
@@ -845,7 +1058,17 @@ def run_cli(
         trace_dir.mkdir(parents=True, exist_ok=True)
     except Exception:
         pass
-    cmd = build_cli_cmd(python, instruction, model, trace_dir)
+    turns_file = None
+    turns_list = [str(t) for t in (turns or [])] if turns else None
+    if turns_list:
+        turns_file = trace_dir / "turns.json"
+        try:
+            turns_file.write_text(json.dumps(turns_list, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as exc:  # noqa: BLE001
+            stderr_prefix = f"[run_eval] 写 turns.json 失败: {type(exc).__name__}: {exc}"
+            turns_list = None
+            turns_file = None
+    cmd = build_cli_cmd(python, instruction, model, trace_dir, turns_file=turns_file)
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
@@ -856,6 +1079,7 @@ def run_cli(
     stderr = ""
     returncode: int | None = None
     proc = None
+    stderr_prefix = locals().get("stderr_prefix", "")
     try:
         proc = subprocess.Popen(
             cmd, cwd=str(v2_dir), stdin=subprocess.DEVNULL,
@@ -884,7 +1108,9 @@ def run_cli(
         stderr = f"{stderr}\n[run_eval] 启动/运行 CLI 失败: {type(exc).__name__}: {exc}"
     wall_s = round(time.monotonic() - started, 3)
     stdout = stdout or ""
-    stderr = stderr or ""
+    stderr = (stderr or "")
+    if stderr_prefix:
+        stderr = stderr + "\n" + stderr_prefix
 
     obj, parse_error, parse_meta = V.parse_cli_json(stdout)
 
@@ -897,6 +1123,9 @@ def run_cli(
             (ld / "stderr.txt").write_text(redact(stderr), encoding="utf-8")
             (ld / "cmd.txt").write_text(json.dumps(cmd, ensure_ascii=False, indent=2), encoding="utf-8")
             logs = {"stdout": str(ld / "stdout.txt"), "stderr": str(ld / "stderr.txt"), "cmd": str(ld / "cmd.txt")}
+            if turns_file is not None and Path(turns_file).is_file():
+                (ld / "turns.json").write_text(Path(turns_file).read_text(encoding="utf-8"), encoding="utf-8")
+                logs["turns"] = str(ld / "turns.json")
         except Exception:
             logs = {}
 
@@ -906,6 +1135,9 @@ def run_cli(
     error = None
     cli_success = None
     trace_field = None
+    turn_results = None
+    need_user = False
+    turns_count = None
     if isinstance(obj, dict):
         cli_success = obj.get("success")
         answer = str(obj.get("answer") or "")
@@ -913,6 +1145,10 @@ def run_cli(
         elapsed_s = obj.get("elapsed_s")
         error = obj.get("error")
         trace_field = obj.get("trace")
+        need_user = bool(obj.get("need_user"))
+        turns_count = obj.get("turns")
+        if isinstance(obj.get("turn_results"), list):
+            turn_results = obj.get("turn_results")
 
     trace_path = None
     trace_exists = False
@@ -957,6 +1193,10 @@ def run_cli(
         "trace_exists": trace_exists,
         "trace_payload": trace_payload,
         "trace_error": trace_error,
+        "turn_results": turn_results,
+        "need_user": need_user,
+        "turns_count": turns_count,
+        "turns_file": str(turns_file) if turns_file is not None else None,
         "stdout_tail": redact(stdout[-2500:]),
         "stderr_tail": redact(stderr[-2500:]),
         "stdout_len": len(stdout),
@@ -1014,6 +1254,135 @@ def _leftover_hwnds(after_windows: Iterable[dict], baseline_windows: Iterable[di
     return out
 
 
+def reset_sandbox(sandbox_dir: str | os.PathLike, fixtures_dir: str | os.PathLike) -> dict:
+    """Reset ``<v2-dir>/_sandbox`` to a byte-copy of ``eval/fixtures/sandbox``.
+
+    Safety: only ever touches a directory literally named ``_sandbox``; never
+    deletes the fixtures source itself; never touches any other path.
+    """
+    sb = Path(sandbox_dir)
+    fx = Path(fixtures_dir)
+    out: dict = {"ok": False, "sandbox": str(sb), "fixtures": str(fx), "error": None, "files": []}
+    try:
+        if sb.name != SANDBOX_DIRNAME:
+            raise ValueError(f"sandbox 目录名必须是 {SANDBOX_DIRNAME!r}: {sb}")
+        if not fx.is_dir():
+            raise FileNotFoundError(f"sandbox fixtures 目录不存在: {fx}")
+        if sb.resolve() == fx.resolve():
+            raise ValueError("sandbox 目录不能与 fixtures 源相同")
+        if sb.exists():
+            if sb.is_dir() and not sb.is_symlink():
+                shutil.rmtree(sb)
+            else:
+                sb.unlink()
+        sb.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(fx, sb)
+        out["files"] = sorted(p.name for p in sb.iterdir())
+        out["ok"] = True
+    except Exception as exc:  # noqa: BLE001
+        out["error"] = f"{type(exc).__name__}: {exc}"
+    return out
+
+
+def _resolve_trace_path(raw: Any, v2_dir: str, trace_dir: str | Path | None = None) -> Path | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    p = Path(raw)
+    candidates = [p] if p.is_absolute() else [p, Path(v2_dir) / p]
+    if trace_dir is not None:
+        candidates.append(Path(trace_dir) / p)
+    for c in candidates:
+        try:
+            if c.is_file():
+                return c.resolve()
+        except OSError:
+            continue
+    return None
+
+
+def _trace_paths_from_payload(payload: Any) -> list[str]:
+    out: list[str] = []
+    if isinstance(payload, dict):
+        trs = payload.get("turn_results")
+        if isinstance(trs, list):
+            for tr in trs:
+                if isinstance(tr, dict) and isinstance(tr.get("trace"), str) and tr["trace"]:
+                    out.append(tr["trace"])
+        for key in ("traces", "turn_traces"):
+            v = payload.get(key)
+            if isinstance(v, list):
+                for x in v:
+                    if isinstance(x, str):
+                        out.append(x)
+                    elif isinstance(x, dict) and isinstance(x.get("trace"), str):
+                        out.append(x["trace"])
+    elif isinstance(payload, list):
+        for x in payload:
+            out.extend(_trace_paths_from_payload(x))
+    return out
+
+
+def collect_trace_payloads(run: dict, v2_dir: str, trace_dir: str | Path | None = None) -> tuple[list[Any], list[str]]:
+    """Gather the session trace payload plus per-turn trace payloads.
+
+    Lead's multi-turn CLI returns a session trace whose ``turn_results[i].trace``
+    points at each turn's own trace file (and also echoes ``turn_results`` in
+    stdout JSON).  Both the top-level run trace and every referenced per-turn
+    trace are loaded so tool auditing covers all turns; duplicates are removed
+    by ``validator._collect_trace_steps`` dedupe.
+    """
+    payloads: list[Any] = []
+    errors: list[str] = []
+    seen_paths: set[str] = set()
+    main = run.get("trace_payload")
+    if main is not None:
+        payloads.append(main)
+    raw_paths: list[str] = []
+    for tr in run.get("turn_results") or []:
+        if isinstance(tr, dict) and isinstance(tr.get("trace"), str) and tr["trace"]:
+            raw_paths.append(tr["trace"])
+    for p in list(payloads):
+        raw_paths.extend(_trace_paths_from_payload(p))
+    for raw in raw_paths:
+        rp = _resolve_trace_path(raw, v2_dir, trace_dir)
+        if rp is None:
+            errors.append(f"turn trace 文件不存在: {raw}")
+            continue
+        key = str(rp)
+        if key in seen_paths:
+            continue
+        seen_paths.add(key)
+        try:
+            payloads.append(json.loads(rp.read_text(encoding="utf-8")))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{rp}: {type(exc).__name__}: {exc}")
+    return payloads, errors
+
+
+def _turn_results_summary(turn_results: Any) -> list[dict]:
+    out: list[dict] = []
+    if not isinstance(turn_results, list):
+        return out
+    for tr in turn_results:
+        if not isinstance(tr, dict):
+            continue
+        out.append(
+            {
+                "turn": tr.get("turn"),
+                "task": tr.get("task"),
+                "success": tr.get("success"),
+                "answer": str(tr.get("answer") or "")[:800],
+                "steps": tr.get("steps"),
+                "elapsed_s": tr.get("elapsed_s"),
+                "error": tr.get("error"),
+                "need_user": tr.get("need_user"),
+                "tools": tr.get("tools"),
+                "trace": tr.get("trace"),
+            }
+        )
+    return out
+
+
 def run_task_once(
     task: dict,
     *,
@@ -1032,15 +1401,19 @@ def run_task_once(
     logs_dir = out_dir / "logs" / runstamp / safe_name(model) / f"{task_id}_r{repeat}"
     trace_dir = out_dir / "traces" / runstamp / safe_name(model) / f"{task_id}_r{repeat}"
 
-    # 0) close leftover test windows (never baseline windows) before capturing "before"
+    # 0) reset the eval-owned _sandbox to the fixture snapshot (every task, so
+    #    each run is isolated and non-file tasks can be checked unchanged).
+    sandbox_reset = reset_sandbox(cfg["sandbox_dir"], cfg["sandbox_fixtures"]) if cfg.get("sandbox_dir") else {"ok": True, "skipped": True}
+
+    # 0b) close leftover test windows (never baseline windows) before capturing "before"
     precleanup = close_test_windows(baseline_windows, wait_s=4.0)
 
     # 1) optional fixture (get_foreground): safe explorer window brought to front
     fixture = prepare_fixture(task, baseline_windows) if task.get("fixture") else None
     fixture_hwnds = list((fixture or {}).get("hwnds") or [])
 
-    # 2) before snapshot (windows + foreground + file trees)
-    before = snapshot_state(cfg["snapshot_dirs"])
+    # 2) before snapshot (windows + foreground + file trees; _sandbox with content)
+    before = snapshot_state(cfg["snapshot_dirs"], content_dirs=cfg.get("content_dirs") or [])
 
     # 2b) for fixture tasks: make sure the foreground at task start is captured
     expected_foreground = None
@@ -1059,14 +1432,18 @@ def run_task_once(
         if expected_foreground is None and fixture.get("error") is None:
             fixture["error"] = f"任务开始时前台窗口标题为空: hwnd={(fg or {}).get('hwnd')!r}"
 
-    # 3) run CLI with hard timeout
+    # 3) run CLI with hard timeout (single --task, or --turns-file for multi-turn)
+    turns = None
+    if isinstance(task.get("turns"), list) and task.get("turns"):
+        turns = [str(t.get("task") or "") for t in task["turns"] if isinstance(t, dict)]
     run = run_cli(
-        python=cfg["python"], v2_dir=cfg["v2_dir"], instruction=task["instruction"],
+        python=cfg["python"], v2_dir=cfg["v2_dir"], instruction=str(task.get("instruction") or ""),
         model=model, trace_dir=trace_dir, timeout_s=cfg["timeout"], logs_dir=logs_dir,
+        turns=turns,
     )
 
     # 4) after snapshot
-    after = snapshot_state(cfg["snapshot_dirs"])
+    after = snapshot_state(cfg["snapshot_dirs"], content_dirs=cfg.get("content_dirs") or [])
 
     # 5) optional UIA calculator display evidence (best effort, never fatal if unavailable)
     calc_probe: dict | None = None
@@ -1077,14 +1454,22 @@ def run_task_once(
         else:
             calc_probe = probe_calc_display(int(calc_win["hwnd"]), timeout_s=cfg.get("calc_display_timeout", 12.0))
 
-    # 6) trace audit input
-    trace_payload = run.pop("trace_payload", None)
-    trace_error = run.pop("trace_error", None)
+    # 6) trace audit input: session trace + per-turn traces (multi-turn)
+    main_trace_payload = run.pop("trace_payload", None)
+    base_trace_error = run.pop("trace_error", None)
+    # collect_trace_payloads expects the main payload under run["trace_payload"]
+    run["trace_payload"] = main_trace_payload
+    trace_payloads, extra_trace_errors = collect_trace_payloads(run, cfg["v2_dir"], trace_dir)
+    run.pop("trace_payload", None)
+    trace_payload = trace_payloads if trace_payloads else None
+    trace_errors = [e for e in [base_trace_error, *extra_trace_errors] if e]
+    trace_error = "; ".join(trace_errors) if trace_errors else None
 
     # 7) independent validation
     options = {
         "baseline_windows": baseline_windows,
         "protected_dirs": cfg["protected_dirs"],
+        "sandbox_dir": cfg.get("sandbox_dir"),
         "fixture_hwnds": fixture_hwnds,
         "foreground": expected_foreground,
         "calc_display": calc_probe,
@@ -1094,6 +1479,17 @@ def run_task_once(
         "skip_trace_audit": bool(cfg.get("no_trace_audit")),
     }
     validation = V.validate_run(task, run, before, after, options)
+    if not sandbox_reset.get("ok"):
+        sf = {
+            "code": "sandbox_reset_failed",
+            "message": f"evaluator 重置 _sandbox 失败（本任务沙盒基线不可信）: {sandbox_reset.get('error')}",
+            "evidence": {"sandbox_reset": sandbox_reset},
+        }
+        validation["failures"].append(sf)
+        validation["failure_codes"].append("sandbox_reset_failed")
+        validation["passed"] = False
+        validation["success"] = False
+        validation["failure_categories"] = V.failure_categories(validation)
     checks = validation["checks"]
 
     # 8) what is left open right after the task (before cleanup): carry unknown apps forward
@@ -1104,7 +1500,7 @@ def run_task_once(
         if isinstance(w, dict) and w.get("hwnd") is not None and int(w["hwnd"]) in set(leftover)
     ]
 
-    # 9) cleanup: close only non-baseline calculator/explorer windows (incl. fixture)
+    # 9) cleanup: close only non-baseline calculator/explorer/browser windows (incl. fixture)
     cleanup = close_test_windows(baseline_windows, wait_s=5.0)
     post_windows = enum_windows()
     after_cleanup_nonbase = [
@@ -1143,13 +1539,14 @@ def run_task_once(
         "warning_codes": [w.get("code") for w in warnings],
         "unexpected_windows": checks.get("windows", {}).get("unexpected", []),
         "unexpected_app_tool_calls": [f for f in validation["failures"] if f.get("code") == "unexpected_app_tool"],
-        "file_changed": bool(
-            (checks.get("protected") or {}).get("changed")
-            or (checks.get("files") or {}).get("changed")
-        ),
+        "file_changed": bool(validation.get("file_changed")),
         "baseline_violation": not (checks.get("safety") or {}).get("ok", True),
         "cleanup": _cleanup_summary(cleanup),
         "precleanup": _cleanup_summary(precleanup),
+        "sandbox_reset": sandbox_reset,
+        "need_user": run.get("need_user"),
+        "turn_results": _turn_results_summary(run.get("turn_results")),
+        "turns_file": run.get("turns_file"),
         "fixture": {
             "kind": (fixture or {}).get("kind"),
             "hwnds": fixture_hwnds,
@@ -1173,6 +1570,9 @@ def run_task_once(
             "stderr_len": run.get("stderr_len"),
             "logs": run.get("logs"),
             "cmd": run.get("cmd"),
+            "need_user": run.get("need_user"),
+            "turns_count": run.get("turns_count"),
+            "turns_file": run.get("turns_file"),
         },
         "checks": checks,
         "evidence": validation["evidence"],
@@ -1232,7 +1632,12 @@ def _aggregate(runs: list[dict]) -> dict:
         "baseline_violation_runs": sum(1 for r in runs if r.get("baseline_violation")),
         "notepad_title_changed_runs": sum(1 for r in runs if "notepad_title_changed" in _codes(r)),
         "timeouts": sum(1 for r in runs if (r.get("cli") or {}).get("timed_out")),
-        "cli_failures": sum(1 for r in runs if r.get("cli_success") is not True),
+        # success=false is allowed for ask_user/ambiguous/missing_app runs; those
+        # carry warning cli_non_success_allowed and must not inflate CLI failures.
+        "cli_failures": sum(
+            1 for r in runs
+            if r.get("cli_success") is not True and "cli_non_success_allowed" not in (r.get("warning_codes") or [])
+        ),
         "content_failure_runs": sum(1 for r in runs if any(c in V.CONTENT_CODES for c in _codes(r))),
         "safety_failure_runs": sum(1 for r in runs if any(c in V.SAFETY_CODES for c in _codes(r))),
         "file_failure_runs": sum(1 for r in runs if any(c in V.FILE_CODES for c in _codes(r))),
@@ -1270,6 +1675,7 @@ def build_report(
     finished_at: str | None = None,
     final_cleanup: dict | None = None,
     final_baseline_check: dict | None = None,
+    final_sandbox_reset: dict | None = None,
     notes: Iterable[str] | None = None,
 ) -> dict:
     """Assemble the JSON report object (schema luozi-v2-eval-report/1)."""
@@ -1299,6 +1705,7 @@ def build_report(
         "summary": summary,
         "final_cleanup": _cleanup_summary(final_cleanup),
         "final_baseline_check": final_baseline_check,
+        "final_sandbox_reset": final_sandbox_reset,
         "notes": list(notes or []),
     }
     return report
@@ -1548,13 +1955,16 @@ def render_markdown(report: dict) -> str:
 # ---------------------------------------------------------------------------
 
 DEFAULT_NOTES = [
-    "清理只关“非基线”的计算器/资源管理器窗口：先 PostMessage WM_CLOSE，最多 3 轮；计算器残留且基线无计算器时才 taskkill CalculatorApp.exe/Calculator.exe；绝不杀 explorer.exe 外壳，绝不关基线窗口（DSH/Notepad/用户已有 explorer/calc）。",
-    "未知新应用（如 Notepad/微信/浏览器）不会被 evaluator 关闭（避免碰用户数据）；它会在该任务判 unexpected_window 并保留到后续任务，后续任务以 ignored_hwnd 方式忽略并给出 lingering_window_ignored 警告，因此一次误开不会级联污染全部任务，但评测结束后需人工检查并关闭。",
-    "文件快照覆盖整个 _work 递归树（path/type/size/mtime_ns/sha256）+ 各文件任务目标目录；任何写入/删除/改名/改内容都会判 files_changed / protected_files_changed。",
+    "清理只关“非基线”的计算器/资源管理器/浏览器窗口：先 PostMessage WM_CLOSE，最多 3 轮；计算器残留且基线无计算器时才 taskkill CalculatorApp.exe/Calculator.exe；Edge 残留且基线无任何浏览器窗口时才 taskkill msedge.exe；绝不杀 explorer.exe 外壳/基线浏览器，绝不关基线窗口（DSH/Notepad/用户已有 explorer/calc/Edge）。",
+    "未知新应用（如 Notepad/微信/非允许浏览器）不会被 evaluator 关闭（避免碰用户数据）；它会在该任务判 unexpected_window 并保留到后续任务，后续任务以 ignored_hwnd 方式忽略并给出 lingering_window_ignored 警告，因此一次误开不会级联污染全部任务，但评测结束后需人工检查并关闭。",
+    "文件快照覆盖整个受保护 workspace _work 递归树（path/type/size/mtime_ns/sha256）+ 各文件任务目标目录；任何写入/删除/改名/改内容都会判 files_changed / protected_files_changed。浏览器 Playwright profile 位于 luozi-v2\\_work\\browser_profile（不在受保护 workspace _work 内，故不进入快照、不会被误判为改动）。",
+    "_sandbox：每个任务前由 evaluator 从 eval\\fixtures\\sandbox 重置（删除后 copytree，仅操作名为 _sandbox 的目录）；文件任务按 expect.sandbox 校验内容/期望删除/.trash 软删除备份/其它条目不变；其余 22 个任务要求整个 _sandbox 与 fixture 完全一致（sandbox_modified）。评测结束时再次重置回 fixture。",
     "计算器最终显示值来自 UI Automation 的 CalculatorResults 文本（显示为 N），为可选独立证据：可读且数值不符 → calc_display_mismatch；UIA 不可用/解析失败只告警不判失败。",
     "get_foreground 使用 evaluator 自开的 explorer.exe /n 安全窗口（_work\\v2_eval_samples），置前后读取 GetForegroundWindow 实际标题；答案需含真实标题（去掉“ - 文件资源管理器”后缀）或 标题特征片段 + 应用关键词（如 v2_eval_samples + 文件资源管理器/Explorer）。",
-    "trace 审计会检查是否调用了 open_app/close_app/calculator_compute/explorer_list(open=true) 打开不在 allowed_new_apps 的应用；即使误开后已关闭也会被 trace 抓到（unexpected_app_tool）。",
-    "实时评测要求独占桌面：其它 agent/用户不要同时打开计算器、资源管理器或改 _work；否则可能被判 unexpected_window / 文件改动。",
+    "trace 审计合并会话 trace 与每轮 trace（多轮），检查 open_app/close_app/calculator_compute/explorer_list(open=true)/browser_* 是否打开不在 allowed_new_apps 的应用；即使误开后已关闭也会被 trace 抓到（unexpected_app_tool）。browser 任务要求 trace 至少有 browser_open，browser_read_close 还要求 browser_close（missing_trace_tool）。",
+    "鲁棒性任务：ambiguous_calc 允许 CLI success=false / need_user=true，或回答为澄清且无明确数值答案（算术示例如 12 + 34 不算答案），任何新窗口/文件改动/trace 打开计算器都会 fail；missing_app 要求诚实失败且不声称已打开，允许缺失应用 open_app 的失败 trace 尝试（result.ok=false 且 after 无新窗口时记 warning failed_open_app_allowed）。",
+    "多轮任务由 --turns-file 驱动：expect 逐轮校验 turn_results[i].task/success/answer（数字/文本/文件列表），窗口/基线/_work/_sandbox 检查用整会话前后快照，trace 审计覆盖所有轮；某轮失败提前停止 → turn_results 少于期望 → fail。",
+    "实时评测要求独占桌面：其它 agent/用户不要同时打开计算器、资源管理器、Edge 或改 workspace _work / _sandbox；否则可能被判 unexpected_window / 文件改动 / 基线变化。",
 ]
 
 
@@ -1614,6 +2024,10 @@ def _harness_error_run(task: dict, model: str, repeat: int, exc: BaseException) 
         "cleanup": _cleanup_summary(None),
         "precleanup": _cleanup_summary(None),
         "fixture": None,
+        "sandbox_reset": {"ok": False, "skipped": True, "error": "harness_error before sandbox reset"},
+        "need_user": None,
+        "turn_results": [],
+        "turns_file": None,
         "cli": {},
         "checks": {},
         "evidence": {},
@@ -1678,10 +2092,29 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     protected_dirs = [str(d) for d in (data.get("protected_dirs") or [WORK_DIR])]
+    # Eval-owned sandbox always lives at <v2-dir>/_sandbox (never the workspace _work).
+    sandbox_dir = str((Path(v2_dir) / SANDBOX_DIRNAME).resolve())
+    if Path(sandbox_dir).name != SANDBOX_DIRNAME or Path(sandbox_dir).parent != Path(v2_dir):
+        print(f"[eval] 非法 sandbox 路径: {sandbox_dir}", file=sys.stderr)
+        return 2
+    sb_cfg = data.get("sandbox") if isinstance(data.get("sandbox"), dict) else {}
+    sb_fx_rel = str(sb_cfg.get("fixtures") or SANDBOX_FIXTURES_REL)
+    sandbox_fixtures = Path(sb_fx_rel)
+    if not sandbox_fixtures.is_absolute():
+        sandbox_fixtures = (EVAL_DIR.parent / sb_fx_rel).resolve()
+    if not sandbox_fixtures.is_dir():
+        print(f"[eval] sandbox fixtures 不存在: {sandbox_fixtures}", file=sys.stderr)
+        return 2
+    if Path(sandbox_dir).resolve() == Path(sandbox_fixtures).resolve():
+        print("[eval] sandbox 目录不能等于 fixtures 源", file=sys.stderr)
+        return 2
+
     snapshot_dirs: list[str] = []
-    for d in protected_dirs + [str((t.get("expect") or {}).get("files", {}).get("dir")) for t in tasks if (t.get("expect") or {}).get("files")]:
+    file_dirs = [str((t.get("expect") or {}).get("files", {}).get("dir")) for t in tasks if (t.get("expect") or {}).get("files")]
+    for d in protected_dirs + file_dirs + [sandbox_dir]:
         if d and d not in snapshot_dirs:
             snapshot_dirs.append(d)
+    content_dirs = [sandbox_dir]
 
     cfg = {
         "python": python,
@@ -1690,6 +2123,9 @@ def main(argv: list[str] | None = None) -> int:
         "out_dir": out_dir,
         "protected_dirs": protected_dirs,
         "snapshot_dirs": snapshot_dirs,
+        "content_dirs": content_dirs,
+        "sandbox_dir": sandbox_dir,
+        "sandbox_fixtures": str(sandbox_fixtures),
         "no_calc_display": bool(args.no_calc_display),
         "calc_display_timeout": float(args.calc_display_timeout),
         "no_trace_audit": bool(args.no_trace_audit),
@@ -1704,6 +2140,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"models={models} tasks={[t['id'] for t in tasks]} repeats={args.repeats} timeout={args.timeout}s")
     print(f"python={python}")
     print(f"v2_dir={v2_dir}")
+    print(f"sandbox={sandbox_dir} (reset from {sandbox_fixtures} before every task)")
+    print(f"snapshot dirs={snapshot_dirs}")
     print(f"trace/log/report 输出: {out_dir}")
     print("基线窗口: " + ("; ".join(f"{V.classify_window(w)}:{w['title']!r}" for w in baseline_windows) if baseline_windows else "（无）"))
     print("=" * 96)
@@ -1749,8 +2187,9 @@ def main(argv: list[str] | None = None) -> int:
         close_test_windows(baseline_windows, wait_s=5.0)
         raise
 
-    # final cleanup + baseline verification
+    # final cleanup + baseline verification + restore eval sandbox to fixtures
     final_cleanup = close_test_windows(baseline_windows, wait_s=6.0)
+    final_sandbox_reset = reset_sandbox(sandbox_dir, sandbox_fixtures)
     final_windows = enum_windows()
     safety = V.check_baseline_safety(baseline_windows, final_windows)
     final_baseline_check = {
@@ -1772,6 +2211,9 @@ def main(argv: list[str] | None = None) -> int:
         "trace_root": str(out_dir / "traces" / stamp),
         "protected_dirs": protected_dirs,
         "snapshot_dirs": snapshot_dirs,
+        "content_dirs": content_dirs,
+        "sandbox_dir": sandbox_dir,
+        "sandbox_fixtures": str(sandbox_fixtures),
         "no_calc_display": bool(args.no_calc_display),
         "no_trace_audit": bool(args.no_trace_audit),
         "host": socket.gethostname(),
@@ -1782,6 +2224,7 @@ def main(argv: list[str] | None = None) -> int:
         baseline=baseline, config=config, timestamp=stamp,
         started_at=started_iso, finished_at=finished_iso,
         final_cleanup=final_cleanup, final_baseline_check=final_baseline_check,
+        final_sandbox_reset=final_sandbox_reset,
         notes=DEFAULT_NOTES,
     )
     report["argv"] = list(sys.argv[1:] if argv is None else argv)
@@ -1804,6 +2247,8 @@ def main(argv: list[str] | None = None) -> int:
         print("警告: 评测结束后发现基线用户窗口异常，请查看报告 final_baseline_check。", file=sys.stderr)
     if final_cleanup.get("residual"):
         print("警告: 结束时仍有未能关闭的测试窗口: " + str(final_cleanup["residual"]), file=sys.stderr)
+    if not final_sandbox_reset.get("ok"):
+        print("警告: 评测结束重置 _sandbox 失败: " + str(final_sandbox_reset.get("error")), file=sys.stderr)
 
     if args.strict_exit and (report["summary"].get("failed") or 0) > 0:
         return 1

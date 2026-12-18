@@ -90,6 +90,16 @@ luozi-v2/
   README.md
 ```
 
+## 3.1 扩展（2026-12-18 第二批，27 任务）
+
+- **文件沙盒工具**：`read_text / write_text / append_text / rename_path / delete_path`（仅 `_sandbox`，越界/符号链接拒绝；`write_text` 已存在需 `overwrite=true`；`delete_path` 软删除到 `_sandbox/.trash`，永不永久删）；每次写入后回读校验。
+- **真实 Edge 浏览器 DOM 工具**：`browser_open(fixture|url) / browser_read / browser_fill / browser_select / browser_click / browser_close`（Playwright + 系统 Edge 持久 context，读 DOM 文本/控件 selector；不截图、不坐标；`browser_click.verified` 只表示元素存在且已派发，业务结果看最新页面）。本地 fixture 在 `eval/web/`；`observe()` 自动附加当前浏览器页面结构化信息。
+- **多轮会话**：CLI `--turns-file <JSON 数组>`；`Orchestrator.run_conversation` 在**同一进程/工具状态**中顺序执行，各轮仍独立 finish+证据门控；Planner 收到【之前轮次】摘要（工具、答案），支持“再算/再进入/关闭它”。每轮单独 trace + 会话 trace（`turn_results[]`）。
+- **鲁棒性策略**：歧义任务必须 `ask_user`/澄清（不猜数值、不开窗）；缺失应用允许 `open_app` 失败但必须诚实说明且不能声称打开/误开；评测允许失败尝试仅当 `result.ok=false` 且无新窗口。
+- **安全边界**：文件写/删仅沙盒；浏览器只操作本次启动的 Edge context、评测只访问本地 fixture；不碰用户 Notepad/微信；清理只关非基线测试窗口；不杀用户已有应用。
+- **27 任务结果**：flash 27/27（10.64s avg/2.19 steps）、max 27/27（19.19s avg/2.00 steps）；0 误开应用、0 文件改动、0 超时、0 基线违规；分类结果见 EVALUATION §0。
+- 仍**未加入实时语音**（按 lead 建议后置）；未测试真实微信/公网网站/外部供应商模型/视觉坐标兜底。
+
 ## 4. 模型选择分析
 
 ### 4.1 本网关实测可用的候选

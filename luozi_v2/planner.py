@@ -55,6 +55,61 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "desc": "只读列出目录文件，不打开任何窗口。任务明确说“不打开窗口/不要打开应用”时用它。",
     },
     {
+        "name": "read_text",
+        "args": {"path": "沙盒内绝对路径", "max_chars": "可选"},
+        "desc": "读取沙盒 `D:\\APP\\deepseek\\许愿池\\luozi-v2\\_sandbox` 内的文本/CSV/MD 文件内容（只读）。",
+    },
+    {
+        "name": "write_text",
+        "args": {"path": "沙盒内绝对路径", "text": "要写入的完整文本", "overwrite": "可选 bool，默认 false"},
+        "desc": "在沙盒内创建/覆盖文本文件（仅 _sandbox 内；已存在且未明确 overwrite=true 会拒绝）。写后回读校验。",
+    },
+    {
+        "name": "append_text",
+        "args": {"path": "沙盒内绝对路径", "text": "要追加的文本"},
+        "desc": "在沙盒内文件末尾追加文本（自动处理换行），读回校验。",
+    },
+    {
+        "name": "rename_path",
+        "args": {"src": "沙盒内原路径", "dst": "沙盒内新路径"},
+        "desc": "在沙盒内重命名/移动文件；不覆盖已存在目标；验证内容保留。",
+    },
+    {
+        "name": "delete_path",
+        "args": {"path": "沙盒内路径"},
+        "desc": "软删除沙盒内文件：移动到 `_sandbox\\.trash` 备份（可恢复、不永久删除、不允许沙盒外）；不要在任务未明确要求删除时调用。",
+    },
+    {
+        "name": "browser_open",
+        "args": {"fixture": "index|profile|modal|notice|product（本地评测页）", "url": "可选外部 URL；fixture 与 url 二选一"},
+        "desc": "用真实 Edge 浏览器打开/导航页面（本地评测页 fixture 或外部 URL），返回页面结构化信息；不截图、不点坐标。",
+    },
+    {
+        "name": "browser_read",
+        "args": {},
+        "desc": "读取当前浏览器页面：标题、URL、可见文本、输入框/下拉框/复选框/按钮/链接（带 selector）；不改变页面。",
+    },
+    {
+        "name": "browser_fill",
+        "args": {"selector": "如 #name、#email、#search", "value": "要填写的文本"},
+        "desc": "在浏览器页面的输入框填写文本并回读校验；selector 使用页面信息中提供的 id/selector。",
+    },
+    {
+        "name": "browser_select",
+        "args": {"selector": "如 #city", "value": "选项值，如 上海"},
+        "desc": "在浏览器页面的下拉框选择选项并校验。",
+    },
+    {
+        "name": "browser_click",
+        "args": {"selector": "如 #save、#accept、#searchBtn、#keyboardLink、#agree"},
+        "desc": "点击浏览器页面中的按钮/链接，或勾选复选框；点击后返回最新页面信息，随后观察页面结果。",
+    },
+    {
+        "name": "browser_close",
+        "args": {},
+        "desc": "关闭本次任务启动的浏览器；任务要求关闭浏览器或清理时用；不会关闭用户自己的其它应用。",
+    },
+    {
         "name": "read_window",
         "args": {"target": "可选 null=前台，或窗口标题关键字"},
         "desc": "读取窗口 UIA 文本（只读）。",
@@ -124,7 +179,20 @@ def build_system_prompt() -> str:
         "5. 如果任务不需要操作（纯问答/闲聊）可直接 finish；如果信息不足或无法安全继续，调用 ask_user。\n"
         "6. 不要操作用户的记事本草稿或其它无关应用；只执行任务需要的动作。"
         "做“关闭资源管理器”时默认只关闭本任务打开的窗口（close_app owned_only=true）。\n"
-        "7. 不要输出解释性正文。你的整条回复必须是一个合法 JSON 对象，格式：\n"
+        "7. 文件读写/删除：只允许在沙盒目录 `D:\\APP\\deepseek\\许愿池\\luozi-v2\\_sandbox` 内；"
+        "任务里给出沙盒路径时逐字使用；write_text 新建文件；已存在文件要覆盖必须显式 overwrite=true；"
+        "append_text 追加；rename_path 改名；delete_path 是软删除（移到 .trash），仅当用户明确要求删除时使用；"
+        "做完写/改/删后读回或核对结果再 finish。\n"
+        "8. 浏览器：本地评测页用 `browser_open {\"fixture\":\"index|profile|modal|notice|product\"}` 打开；"
+        "外部网址才用 `{\"url\":...}`。页面可操作元素会出现在观察的“当前浏览器页面”里（inputs/selects/checkboxes/buttons/links 都带 selector）；"
+        "用 browser_fill / browser_select / browser_click 操作这些 selector，点击后看最新页面文本再决定；"
+        "遇到 Cookie/弹窗提示先按页面提示点击（如 #accept）再看正文；任务要求关闭浏览器时用 browser_close，"
+        "不要关闭用户自己的其它浏览器窗口。\n"
+        "9. 多轮会话：如果用户任务上方有【之前轮次】，说明是同一会话的后续指令；窗口/计算器/资源管理器/浏览器状态可能延续，"
+        "“再/然后/关闭它/再进入”等要结合之前轮次和当前观察；不要重复已经完成的步骤，除非用户明确要求。\n"
+        "10. 信息不足（例如只说“帮我算一下”没说算式）必须 ask_user 请用户补充，绝不猜测数字/内容；"
+        "工具明确失败（如应用不存在）要诚实说明失败/询问用户，不能谎称已完成。\n"
+        "11. 不要输出解释性正文。你的整条回复必须是一个合法 JSON 对象，格式：\n"
         '{"thought":"一句简短中文思考（不展示给用户）","tool":"工具名","args":{...},"done":false}\n'
         "调用 finish 时："
         '{"thought":"...","tool":"finish","args":{"success":true,"answer":"最终中文回答"},"done":true}\n'
@@ -171,6 +239,33 @@ def format_observation(obs: Any, *, max_uia: int = 2400) -> str:
         lines.append("前台窗口 UIA 文本：\n" + uia)
     else:
         lines.append("前台窗口 UIA 文本：（为空/不可用）")
+    br = obs.get("browser")
+    if isinstance(br, dict) and (br.get("title") or br.get("url") or br.get("text")):
+        lines.append("当前浏览器页面：" + str(br.get("title") or "") + " | " + str(br.get("url") or ""))
+        btxt = str(br.get("text") or "").strip()
+        if btxt:
+            lines.append("页面文本：\n" + btxt[:1400] + ("…（截断）" if len(btxt) > 1400 else ""))
+        for key, label in (("inputs", "输入框"), ("selects", "下拉框"), ("checkboxes", "复选框"), ("buttons", "按钮"), ("links", "链接")):
+            items = br.get(key)
+            if isinstance(items, list) and items:
+                parts = []
+                for it in items[:16]:
+                    if not isinstance(it, dict):
+                        continue
+                    ident = it.get("id") or it.get("name") or ""
+                    sel = it.get("selector") or (("#" + str(ident)) if ident else "")
+                    desc = str(it.get("text") or it.get("placeholder") or it.get("value") or it.get("href") or ident or "")[:50]
+                    extra = ""
+                    if key == "selects" and isinstance(it.get("options"), list):
+                        extra = " options=" + "/".join(str(x)[:12] for x in it["options"][:8])
+                    if key == "checkboxes":
+                        extra = " checked=" + str(bool(it.get("checked")))
+                    parts.append(f"{sel}[{desc}{extra}]")
+                if parts:
+                    lines.append(label + "：" + "；".join(parts))
+                    if len(items) > 16:
+                        lines.append(f"（另有 {len(items) - 16} 个{label}未列出）")
+        lines.append("提示：用上述 selector 调 browser_fill/browser_select/browser_click；操作后以最新页面文本为准。")
     return "\n".join(lines)
 
 
@@ -193,12 +288,29 @@ def _summarize_result(result: Any, max_chars: int = 3200) -> str:
     return text
 
 
-def build_messages(task: str, initial_observation: Any, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _prior_text(prior_turns: Any) -> str:
+    if not prior_turns:
+        return ""
+    lines = ["【之前轮次（同一会话，已发生；窗口/工具状态可能仍在延续）】"]
+    for i, item in enumerate(prior_turns, 1):
+        if not isinstance(item, dict):
+            continue
+        lines.append(f"第{i}轮 用户：{str(item.get('task') or '')[:240]}")
+        lines.append(f"第{i}轮 结果：{str(item.get('answer') or '')[:400]}")
+        tools = item.get("tools")
+        if tools:
+            lines.append(f"第{i}轮 工具：{', '.join(str(t) for t in tools[:12])}")
+    lines.append("以上轮次已完成，不要重复；新一轮请结合当前观察继续。")
+    return "\n".join(lines)
+
+
+def build_messages(task: str, initial_observation: Any, history: list[dict[str, Any]], *, prior_turns: Any = None) -> list[dict[str, Any]]:
+    prior = _prior_text(prior_turns)
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": build_system_prompt()},
         {
             "role": "user",
-            "content": "【用户任务】\n" + task + "\n\n【初始观察】\n" + format_observation(initial_observation)
+            "content": (prior + "\n\n" if prior else "") + "【用户任务】\n" + task + "\n\n【初始观察】\n" + format_observation(initial_observation)
             + "\n\n请输出下一步 JSON。",
         },
     ]
@@ -288,8 +400,8 @@ class Planner:
         self.last_usage: dict[str, Any] | None = None
         self.last_model = self.client.model if hasattr(self.client, "model") else DEFAULT_MODEL
 
-    def next_action(self, task: str, observation: Any, history: list[dict[str, Any]]) -> dict[str, Any]:
-        messages = build_messages(task, observation, history)
+    def next_action(self, task: str, observation: Any, history: list[dict[str, Any]], *, prior_turns: Any = None) -> dict[str, Any]:
+        messages = build_messages(task, observation, history, prior_turns=prior_turns)
         obj, meta = self.client.chat_json(messages, max_tokens=self.max_tokens, timeout=self.timeout)
         self.last_latency_ms = int(meta.get("latency_ms") or 0) if isinstance(meta, dict) else 0
         self.last_usage = meta.get("usage") if isinstance(meta, dict) else None
@@ -300,9 +412,9 @@ class Planner:
         except Exception as exc:  # noqa: BLE001
             raise PlannerError(str(exc)) from exc
 
-    def as_final_answer(self, task: str, observation: Any, history: list[dict[str, Any]], *, max_tokens: int = 1000) -> str:
+    def as_final_answer(self, task: str, observation: Any, history: list[dict[str, Any]], *, max_tokens: int = 1000, prior_turns: Any = None) -> str:
         """Last-resort: ask the planner for a concise honest summary (no further tools)."""
-        messages = build_messages(task, observation, history)
+        messages = build_messages(task, observation, history, prior_turns=prior_turns)
         messages.append(
             {
                 "role": "user",

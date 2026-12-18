@@ -38,8 +38,8 @@ class FakePlanner:
         self.last_model = "fake"
         self.calls = []
 
-    def next_action(self, task, observation, history):
-        self.calls.append((task, observation, list(history)))
+    def next_action(self, task, observation, history, *, prior_turns=None):
+        self.calls.append((task, observation, list(history), prior_turns))
         if self.i >= len(self.decisions):
             raise PlannerError("no more fake decisions")
         d = self.decisions[self.i]
@@ -186,6 +186,33 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(r["steps"], 1)
         self.assertEqual(r["answer"], "计算器")
         self.assertEqual(pl.calls[1][2][-1]["kind"], "planner_error")
+
+    def test_conversation_passes_prior_turns_and_preserves_tool_state(self):
+        tb = FakeToolBox({
+            "get_state": {"ok": True, "verified": True, "summary": "ok", "data": {}, "error": None},
+        })
+        # Each turn: tool then finish. The FakePlanner receives prior_turns on later turns.
+        pl = FakePlanner([
+            d("get_state"), d("finish", {"success": True, "answer": "第一轮结果 46"}),
+            d("get_state"), d("finish", {"success": True, "answer": "第二轮结果 56"}),
+        ])
+        with tempfile.TemporaryDirectory() as td:
+            o = Orchestrator(tb, pl, max_steps=4, trace_dir=td)
+            r = o.run_conversation(["第一轮：算 12+34", "第二轮：再算 7*8"])
+            self.assertTrue(r["success"])
+            self.assertEqual(len(r["turn_results"]), 2)
+            self.assertIn("46", r["turn_results"][0]["answer"])
+            self.assertIn("56", r["turn_results"][1]["answer"])
+            self.assertIn("第一轮结果 46", r["answer"])
+            # first call of turn 2 must receive prior turn summary
+            turn2_call = next(c for c in pl.calls if c[0].startswith("第二轮"))
+            self.assertTrue(turn2_call[3])
+            self.assertEqual(turn2_call[3][0]["task"], "第一轮：算 12+34")
+            self.assertIn("46", turn2_call[3][0]["answer"])
+            self.assertTrue(Path(r["trace"]).exists())
+            sess = json.loads(Path(r["trace"]).read_text(encoding="utf-8"))
+            self.assertEqual(sess["kind"], "conversation")
+            self.assertEqual(len(sess["turn_results"]), 2)
 
 
 if __name__ == "__main__":

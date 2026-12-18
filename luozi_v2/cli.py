@@ -21,6 +21,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Luozi v2 tool-first agent CLI")
     p.add_argument("--task", default="", help="用户任务（中文）")
     p.add_argument("--task-file", default="", help="从 UTF-8 文本文件读取任务")
+    p.add_argument("--turns-file", default="", help="多轮会话：JSON 字符串数组（或 {\"turns\":[...]}）；同进程顺序执行")
     p.add_argument("--model", default=None, help="planner 模型，默认 qwen3.8-max（env LUOZI_V2_MODEL）")
     p.add_argument("--max-steps", type=int, default=8, help="最多工具调用步数")
     p.add_argument("--trace-dir", default="", help="trace JSON 输出目录（默认 eval/out/traces）")
@@ -44,7 +45,17 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:  # noqa: BLE001
             task = ""
             print(f"[v2] 读取任务文件失败: {exc}", file=sys.stderr)
-    if not task:
+    turns: list[str] = []
+    if args.turns_file:
+        try:
+            raw_turns = json.loads(Path(args.turns_file).read_text(encoding="utf-8-sig"))
+            if isinstance(raw_turns, dict):
+                raw_turns = raw_turns.get("turns") or []
+            if isinstance(raw_turns, list):
+                turns = [str(t or "").strip() for t in raw_turns if str(t or "").strip()]
+        except Exception as exc:  # noqa: BLE001
+            print(f"[v2] 读取多轮任务文件失败: {exc}", file=sys.stderr)
+    if not task and not turns:
         print(json.dumps({"success": False, "answer": "", "steps": 0, "elapsed_s": 0.0, "trace": None, "error": "未提供任务（--task 或 --task-file）"}, ensure_ascii=False))
         return 0
 
@@ -78,7 +89,10 @@ def main(argv: list[str] | None = None) -> int:
 
         toolbox = ToolBox(trace_dir=trace_dir)
         orch = Orchestrator(toolbox, planner, model=model, max_steps=args.max_steps, trace_dir=trace_dir, on_step=on_step)
-        result = orch.run(task)
+        if turns:
+            result = orch.run_conversation(turns)
+        else:
+            result = orch.run(task)
     except Exception as exc:  # noqa: BLE001
         import traceback
 
@@ -103,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
         "model": result.get("model") or model_name(args.model),
         "need_user": bool(result.get("need_user")),
     }
+    if turns:
+        out["turn_results"] = result.get("turn_results") or []
     print(json.dumps(out, ensure_ascii=False))
     return 0
 

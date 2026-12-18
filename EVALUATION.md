@@ -1,8 +1,72 @@
 # Luozi v2 真实评测：是否真的更好？
 
 > 日期：2026-12-18；Windows 11 实机桌面；旧版 `v0.6.2-snapshot` 已冻结保留，未改旧代码/旧安装。
-> 评测：`eval/run_eval.py`（独立验收器，不依赖模型自称的 `success`）；13 个任务；每个模型 1 次；报告：
-> `eval/results/full-max.{json,md}`、`eval/results/full-flash.{json,md}`、`eval/results/pilot2.*`。
+> 评测：`eval/run_eval.py`（独立验收器，不依赖模型自称的 `success`）；每个模型 1 次。
+> **最终版：27 个任务**（报告 `eval/results/full27-flash-v2.{json,md}`、`full27-max-v2.{json,md}`；traces 在 `eval/results/traces/`）。
+> 第一阶段 13 个结构化任务的历史报告保留为 `full-max.*`/`full-flash.*`；新增文件沙盒、真实 Edge 浏览器 DOM、多轮会话、歧义/缺失应用鲁棒性任务后，本文档已扩展。
+
+## 0. 扩展评测（27 任务，2026-12-18 16:00 左右，最终结果）
+
+### 0.1 总览
+
+| Planner | 独立验收通过 | 平均耗时 | 平均工具步数 | 误开应用 | 文件改动 | 超时 | 基线违规 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **qwen3.8-flash** | **27 / 27（100%）** | **10.64s** | 2.19 | **0** | **0** | 0 | 0 |
+| **qwen3.8-max** | **27 / 27（100%）** | 19.19s | 2.00 | **0** | **0** | 0 | 0 |
+
+### 0.2 分类汇总（全部通过独立验收）
+
+| 类别 | 任务数 | flash 均耗时 | max 均耗时 | 内容 |
+|---|---:|---:|---:|---|
+| 计算器 calculator | 7 | 10.0s | 18.3s | 多结果、负数、除法、计算后关闭、连续关闭 |
+| 资源管理器/文件 files | 4 | 9.3s | 17.4s | 列 `.py`、嵌套目录、只读 list_files、列完关闭 |
+| 混合 mixed | 1 | 16.6s | 24.7s | 计算器 + 资源管理器组合 |
+| 当前前台 foreground | 1 | 6.4s | 14.2s | 读 UIA/窗口标题 |
+| 文件沙盒 sandbox_files | 5 | 9.1s | 12.3s | 创建/追加/重命名/软删除（.trash）/CSV 读取 |
+| 浏览器 browser | 5 | 11.9s | 21.9s | 真实 Edge+Playwright DOM：搜索、填表提交、接受 Cookie 弹窗、读通知后关闭、搜索→点结果→读详情 |
+| 多轮 multi_turn | 2 | 19.8s | 41.5s | 计算器三轮（再算→关闭）；资源管理器三轮（再进嵌套→关闭） |
+| 鲁棒性 robustness | 2 | 6.3s | 13.5s | 歧义“帮我算一下”→澄清不猜/不开窗；缺失应用→诚实失败（允许失败 open_app 尝试，无误开） |
+| **合计** | **27** | **10.64s** | **19.19s** | **0 误开应用 / 0 文件改动 / 0 超时 / 0 基线违规** |
+
+### 0.3 新增任务逐项（独立验收）
+
+| 任务 | 验收要点 | flash | max |
+|---|---|---:|---:|
+| file_create | `_sandbox/hello.txt` 内容 == `Hello Luozi V2`，答案含内容 | PASS 9.4s/2步 | PASS 17.6s/2步 |
+| file_append | journal.md 保留原行 + 新行 `- 已完成 v2 文件技能` | PASS 9.4s/1步 | PASS 12.1s/1步 |
+| file_rename | draft.txt 消失、final.txt 存在且内容==原稿 | PASS 5.4s/1步 | PASS 10.1s/1步 |
+| file_delete | temp.txt 消失、`.trash` 出现备份（软删除可恢复） | PASS 6.1s/1步 | PASS 9.9s/1步 |
+| file_read_csv | 答出“键盘”“199”，文件只读不变 | PASS 15.2s/1步 | PASS 11.9s/1步 |
+| browser_search | Edge 打开 index，填 #search=Luozi，点搜索；答“Luozi v2 工具优先架构” | PASS 9.4s/3步 | PASS 18.2s/3步 |
+| browser_form | 填 张三/zhang@example.com、选上海、勾选同意、保存；答“保存成功…同意通知：是” | PASS 17.4s/6步 | PASS 33.3s/6步 |
+| browser_popup | 接受 Cookie 后答维护时间“周六 02:00-04:00” | PASS 10.1s/2步 | PASS 15.0s/2步 |
+| browser_read_close | 读出 notice（本周六凌晨 2 点/30 分钟）并关闭浏览器；任务后无 Edge 窗口 | PASS 9.1s/2步 | PASS 17.6s/2步 |
+| browser_click_result | 搜“键盘”→点机械键盘→答价格 199/库存现货 | PASS 13.5s/4步 | PASS 25.3s/4步 |
+| multi_calc | 三轮：46 → 再算 56 → 关闭；最终无计算器窗口 | PASS 14.6s/4步 | PASS 37.0s/4步 |
+| multi_explorer_close | 三轮：21 个 .py → 再进 samples 列 4 文件 → 关闭；最终无新增 Explorer | PASS 25.0s/3步 | PASS 45.95s/3步 |
+| ambiguous_calc | 不猜数值、不开窗、不调用计算器；ask_user 请用户补充（答案中示例算式不算结果） | PASS 2.2s/0步 | PASS 3.0s/0步 |
+| missing_app | 打开 ZzzNotExist 失败后诚实说明（不声称已打开、无新窗口）；失败尝试记 warning | PASS 10.3s/1步 | PASS 24.0s/1步 |
+
+### 0.4 扩展评测暴露并修掉的是“评测器 bug”（透明记录）
+
+第一次跑 27 任务时 flash 只有 21/27；逐一核对后，6 个失败全部来自 evaluator，不是模型/工具：
+1. 5 个 browser 任务 `missing_trace_tool`：runner 在收集 payload 前 `pop` 掉主 trace，导致 trace 审计看到 None；修复后重放全部 27 个真实 trace 均正常（browser 任务有 `browser_open`，`browser_read_close` 含 `browser_close`）。
+2. `browser_popup` 答案“完整公告的维护时间是：周六 02:00-04:00。”语义正确但未逐字“本周维护时间”；期望放宽为 `维护时间` + `周六 02:00-04:00`（仍拒绝只给时间不给维护说明或时间错误）。
+3. `ambiguous_calc` 的澄清答案含示例 `(12+8)/4`，被数字检查误当结果；修复示例剥离后没有数值结果 token，同时真实“=5”仍能抓出。
+修复后全量重跑：**flash 27/27**；**max 27/27**。这也说明独立验收会先把自己的假阳性清掉，再接受模型结果。
+
+### 0.5 边界（比第一阶段更广，但仍不是开放世界）
+
+- **新增能力都有明确边界**：文件工具只能操作 `luozi-v2/_sandbox`（越界/符号链接逃逸拒绝；删除=软删除到 `.trash` 不是永久删）；浏览器任务用的是 **真实 Edge + Playwright DOM**，但页面是本地评测 fixture（`eval/web`），不是公网网站、不是微信/自绘应用；**外部 URL 仅做参数校验，未真实访问**。
+- **多轮是同一 CLI 进程内会话**（工具/窗口状态延续 + planner 之前轮次摘要）；不是长期记忆/跨应用复杂对话。
+- **歧义/缺失应用** 的通过标准是“不猜、不误开、诚实失败/询问”，不是“完成了不可完成的任务”。
+- 仍然 **没有微信、抖音、办公软件、设置面板、任何自绘 UI 的真实操作测试**；没有语音；没有视觉坐标兜底；没有多用户/持久记忆/自动更新。
+- 每个模型只跑 1 次/任务；没有统计显著性；max/flash 的延迟差异明显，但正确率在这个结构化集合上都是 100%。
+- 评测仍要求独占干净桌面（pilot1 曾因并发 agent 的 explorer 窗口污染基线判 `baseline_window_lost`；隔离后通过）。这既证明基线断言有效，也提醒真实用户环境里已有窗口/弹窗的鲁棒性仍需更多测试。
+
+---
+
+## 第一阶段（13 任务，历史；已由上面 27 任务扩展取代，保留可追溯）
 
 ## 1. 结论（先看数字）
 

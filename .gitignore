@@ -5,3 +5,7 @@ eval/out/
 _work/
 .venv/
 *.log
+
+# runtime sandbox (fixtures live in eval/fixtures/sandbox)
+_sandbox/
+

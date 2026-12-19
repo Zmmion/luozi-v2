@@ -1,5 +1,7 @@
 # 落子 Luozi v2
 
+> **搜索关键词 / Search terms**：落子 Luozi v2 · luozi-v2 · Zmmion/luozi-v2 · Windows 桌面助手 · Computer Use 替代/对比 · 工具优先 Agent · tool-first desktop assistant
+
 > **一句话，交给落子。** 一个本地 Windows 桌面助手：**工具优先 + 视觉兜底**，而不是让模型盯着截图一步步点坐标。
 
 Luozi v2 是一个开源（MIT）的 Windows 桌面 AI 助手原型。它用规划模型（qwen3.8-flash / qwen3.8-max 等）选择**确定性工具**——计算器、资源管理器、文件沙盒、Edge 浏览器 DOM、微信窗口/聊天、通用应用启动——来真实操作电脑；只有 UIA/DOM 看不到的自绘界面才用视觉定位兜底。

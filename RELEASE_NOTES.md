@@ -104,8 +104,8 @@ v2 不做「实时语音模型直接看截图点坐标」，而是 **强规划�
   打包后自动运行 `LuoziV2.exe --self-check --check-out _work\check_report_build.json`，要求 exit 0、
   `report.ok=true` 且 `report.frozen=true`；`dist_app\BUILD-INFO.txt` 记录版本/大小/SHA-256/toolchain/日志。
 - **发布物料**：`dist_release\` 内安装器、便携 zip、`SHA256SUMS.txt`、本说明、`DOWNLOAD.md`、
-  `LICENSE`、`README.txt`；GitHub 发布脚本 `tools/publish_github.ps1` 与 `PUBLISH_GITHUB.md` 已备好
-  （**本次未执行 push**，是否发布由维护者根据凭据决定）。
+  `LICENSE`、`README.txt`；GitHub 发布脚本 `tools/publish_github.ps1` 与 `PUBLISH_GITHUB.md` 保留在仓库。
+  **已公开发布**：<https://github.com/Zmmion/luozi-v2/releases/tag/v0.2.0>（MIT；仓库 `master` 分支 + `v0.2.0` tag）。
 
 ### 8. 其它修复与加固
 
@@ -132,13 +132,14 @@ v2 不做「实时语音模型直接看截图点坐标」，而是 **强规划�
   总 18.03s）；退出后计算器保留；`--cleanup` 时仅关闭本任务应用。
 - **微信**：`进入微信` 真实点击 5.16s；`wechat_open_chat` 实测丹 5.6s、电赛小组 5.7s、联赛小组 6.8s；
   「天才小组」不存在时如实 `verified=false`。**本轮没有发送任何微信消息**。
-- **仓库测试**：README 记录（浏览器 worker/通用启动更新后）`405 tests OK, 21 skipped`；随后应用层
-  新增测试（`tests/test_app_core.py` 等）以仓库/发布构建时的实际运行结果为准。
+- **仓库测试（2026-12-19 发布前复跑）**：离线全量 `416 tests OK, 25 skipped`（含应用层
+  `tests/test_app_core.py` 11 项）；UI Mock 126/126、桥接契约 99/99（headless Edge）。
 - **打包自检**：由 `tools/build_app.ps1` 在构建时运行打包后的 `LuoziV2.exe --self-check`，必须
   exit 0 且 `report.ok=true`、`report.frozen=true`；结果写在 `dist_app\BUILD-INFO.txt` 与
   `_work\check_report_build.json`（构建产物，不入库）。
-- **安装/卸载/覆盖升级真机验证**：以发布时的实际验证记录为准（如未记录视为未验证）；安装器脚本按
-  Inno Setup 6 标准编写，安装/卸载行为见 `assets/v2/APP-README.txt`。
+- **安装/卸载真机验证（2026-12-19）**：静默安装到测试目录 → 已安装 `LuoziV2.exe --self-check` 28 项全过
+  （frozen=true）→ 卸载后程序/开始菜单快捷方式移除、`%APPDATA%\LuoziV2` 保留；随后安装到默认 per-user
+  目录（含桌面快捷方式）并留机运行。旧版 0.6.2 安装与保留包 SHA-256 未变。覆盖升级未单独测试。
 
 > 说明：以上数字来自仓库既有记录（`README.md` / `EVALUATION.md` / `VOICE.md` / `_work` 轨迹）。
 > 本次 0.2.0 发布**没有重跑 32 任务全量**，也没有做真人麦克风/TTS 验证；请按「已知限制」理解这些结果。
@@ -175,6 +176,9 @@ v2 不做「实时语音模型直接看截图点坐标」，而是 **强规划�
   API Key 复用：优先环境变量 `DASHSCOPE_API_KEY`，其次 Windows 凭据管理器（服务名 `Luozi`、账号
   `DASHSCOPE_API_KEY`，与旧版/语音脚本一致）。任务历史/设置不沿用旧的 `%APPDATA%\Luozi`，v2 使用独立
   `%APPDATA%\LuoziV2` 与 `%LOCALAPPDATA%\LuoziV2`。
+- **API Key 隐私**：本仓库、Git 历史与发行包**不包含任何用户的真实 API Key**；提交前已对全部 tracked
+  blob 与真实 keyring key 做包含性扫描（0 命中），仅单元测试使用 `sk-...` 假数据；Key 只保存在本机
+  Windows 凭据管理器，不写入 `settings.json`/日志/页面。使用者需在设置里填写自己的 Key。
 - **与旧版 0.6.x 并存**：新的 AppId、安装目录（`%LOCALAPPDATA%\Programs\LuoziV2`）、开始菜单组与数据目录；
   不升级/不卸载/不修改旧版。
 - **数据保留**：卸载 v2 默认保留 `%APPDATA%\LuoziV2`（`settings.json`、`sandbox\` 等）与

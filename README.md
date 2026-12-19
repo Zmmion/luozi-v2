@@ -127,7 +127,8 @@ Luozi v2 是一个开源（MIT）的 Windows 桌面 AI 助手原型。它用规�
 
 **v2 里类似 Computer Use 的部分**：`desktop_click`（截图 → `gui-plus` 定位 → 真实鼠标点击）、`visual_click`（Edge Canvas 自绘按钮）、`wechat_open_chat` 的视觉确认。但 v2 **没有**让视觉模型接管整个任务循环；视觉点击只是 Planner 可选的一个工具。
 
-**与旧版的关系**：旧版 Luozi v0.6.x 更接近纯视觉 Computer Use（实时模型看截图点坐标 + ActionCritic 自检），结果慢且易误判；v2 是刻意反过来重构的「工具优先」路线。**v2 没有接入 Anthropic/OpenAI/Google 的 Computer Use API，也没有内置外部 CUA 模型**。若需要更强的任意界面泛化，可以把 CUA 模型作为 v2 的视觉 fallback 工具接入，而不是让它取代 Orchestrator。
+**与旧版的关系**：旧版 Luozi v0.6.x 更接近纯视觉 Computer Use（实时模型看截图点坐标 + ActionCritic 自检），结果慢且易误判；v2 是刻意反过来重构的「工具优先」路线。**v2 没有接入 Anthropic/OpenAI/Google 的 Computer Use API，也没有内置外部 CUA 模型**。若需要更强的任意界面泛化，可以把 CUA 模型作为 v2 的视觉 fallback 工具接入，而不是让它取代 Orchestrator。  
+旧版 v1 源码也已开源（v0.6.1-snapshot，MIT）：<https://github.com/Zmmion/luozi>；v1 安装包/源码快照见 [v0.6.1-snapshot Release](https://github.com/Zmmion/luozi/releases/tag/v0.6.1-snapshot)。
 
 ---
 

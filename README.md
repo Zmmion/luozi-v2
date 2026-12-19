@@ -4,6 +4,8 @@
 
 > **一句话，交给落子。** 一个本地 Windows 桌面助手：**工具优先 + 视觉兜底**，而不是让模型盯着截图一步步点坐标。
 
+> **技术栈（避免“纯 Python”误会）**：它**不是“纯 Python 脚本”**。核心逻辑（Planner / Orchestrator / 31 个工具 / 语音前厅 / 设置 / 打包入口）是 Python（约 2.8 万行、31 个 `.py`）；桌面界面是**原生 HTML + CSS + JavaScript**（约 7 千行，由系统 **WebView2** 渲染，不是 Electron，也没有 npm 前端构建）；另外用了 pywebview、Playwright（自带 Node 驱动）、UIA COM、Pillow 等。发行版是用 **PyInstaller** 打的 Windows exe（自带 Python 运行时）并用 **Inno Setup** 封装安装器——普通用户**不需要安装 Python、Node、pip 或使用命令行**，下载双击即用。AI 是调用**你自己的 Qwen API Key** 的云端模型，本地不跑大模型；不是纯规则脚本，也不是纯视觉 Computer Use。
+
 Luozi v2 是一个开源（MIT）的 Windows 桌面 AI 助手原型。它用规划模型（qwen3.8-flash / qwen3.8-max 等）选择**确定性工具**——计算器、资源管理器、文件沙盒、Edge 浏览器 DOM、微信窗口/聊天、通用应用启动——来真实操作电脑；只有 UIA/DOM 看不到的自绘界面才用视觉定位兜底。
 
 当前发行版：**v0.2.1**（桌面应用版；440×700 无边框置顶小窗 + **可缩小语音小窗** + 设置 + 任务队列 + 安装器/便携版）。

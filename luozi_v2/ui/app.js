@@ -39,6 +39,11 @@
   const LS_CLEAR = 'luozi.v2.ui.clear';
   const DEFAULT_SETTINGS = { model: 'qwen3.8-flash', base_url: '', keep_apps_open: true, max_steps: 8 };
   const DEFAULT_VOICE_MODEL = 'qwen3.8-omni-flash-realtime';
+  const DEFAULT_VOICE_LANGUAGE = '中文（自动识别）';
+  const COMPACT_BREAKPOINT_HEIGHT = 430;
+  const COMPACT_BREAKPOINT_WIDTH = 520;
+  const VOICE_KEEP_FINALS = 8;
+  const VOICE_KEEP_TASKS = 4;
 
   const MODEL_META = {
     'qwen3.8-flash': {
@@ -205,7 +210,7 @@
     settings: Object.assign({}, DEFAULT_SETTINGS),
     hasKey: false,
     allowedModels: ['qwen3.8-flash', 'qwen3.8-max', 'qwen4-max'],
-    version: '0.2.0',
+    version: '0.2.1',
     appName: '落子 Luozi v2',
     paths: { data: '', logs: '', traces: '', sandbox: '' },
     frozen: false,
@@ -225,6 +230,7 @@
     quitArmed: false,
     quitTimer: null,
     cardSeq: 0,
+    voiceSeq: 0,
     newCardId: null,
     newStepKey: null,
     copyCardId: null,
@@ -238,8 +244,42 @@
     demoSkipped: false,
     lastStartAt: 0,
     voiceNoticeTimer: null,
-    lastAnswerInfo: null
+    lastAnswerInfo: null,
+    // v2.1 — compact voice mini window + voice input records
+    compact: false,
+    compactPending: false,
+    compactAuto: false,
+    bootCompact: false,
+    compactForceScroll: false,
+    copyVoiceId: null,
+    copyVoiceTimer: null,
+    resizeTimer: null,
+    voice: makeVoiceState()
   };
+
+  // Voice panel state: transcript / status / records from voice_* events (and the Mock).
+  // In-memory only — the backend event replay rebuilds it after a reload.
+  function makeVoiceState() {
+    return {
+      running: false,
+      state: 'idle',                 // connecting | listening | executing | idle | error | exited
+      language: DEFAULT_VOICE_LANGUAGE,
+      message: '',
+      partial: '',                   // live partial transcript (rolling)
+      speechActive: false,
+      lastFinal: '',                 // latest final utterance (shown when no partial)
+      lastFinalExecuting: false,
+      lastFinalQueued: false,
+      lastFinalIgnored: false,
+      finals: [],                    // last N finals [{text, ts, executing, queued, position, ignored}]
+      queued: [],                    // pending voice tasks [{task, position}]
+      tasks: [],                     // voice task cards [{id, task, state, steps[], answer, error, ...}]
+      current: null,
+      lastAnswer: null,
+      exitCode: null,
+      boot: null
+    };
+  }
 
   // Settings form draft (in memory only — the API key is never persisted by the UI).
   const F = {
@@ -277,6 +317,10 @@
       testFailNext: false,
       voiceFailNext: false,
       voiceRunning: false,
+      voiceState: 'idle',
+      voiceLanguage: '中文（自动识别）',
+      voiceScenario: 'normal',      // normal | long | fail | ask  (debug scenarios)
+      compact: false,
       tickScheduled: false
     };
 
@@ -513,6 +557,109 @@
       };
     }
 
+    /* ── Mock voice front-desk flow (no microphone; emits voice_* events) ── */
+    function emitVoiceState(state, extra) {
+      st.voiceState = state;
+      if (state === 'exited') st.voiceRunning = false;
+      emit('voice_state', Object.assign({ running: state !== 'exited', state: state, language: st.voiceLanguage }, extra || {}));
+    }
+    function startVoiceFlow() {
+      const scenario = st.voiceScenario || 'normal';
+      st.voiceScenario = 'normal';
+      const T1 = scenario === 'ask' ? '帮我算一下。' : '打开计算器，计算 12 + 34，告诉我结果';
+      const T2 = '再打开夸克搜索冒险王';
+      const S1 = scenario === 'ask'
+        ? [{ tool: 'ask_user', summary: '你想计算什么算式呢？告诉我具体的数字，例如「12 + 34」。', ok: true, verified: false, elapsed_s: null }]
+        : scenario === 'fail'
+          ? [{ tool: 'open_app', summary: '尝试打开目标应用，未找到匹配的程序', ok: false, verified: false, elapsed_s: 0.92 },
+             { tool: 'list_windows', summary: '检查桌面窗口，确认目标应用没有出现', ok: true, verified: true, elapsed_s: 0.38 }]
+          : [{ tool: 'open_app', summary: '打开应用「计算器」，窗口已出现', ok: true, verified: true, elapsed_s: 1.04 },
+             { tool: 'press_keys', summary: '在计算器中依次输入 12 + 34', ok: true, verified: true, elapsed_s: 0.78 },
+             { tool: 'calculator_compute', summary: '计算 12 + 34，读取显示结果 46', ok: true, verified: true, elapsed_s: 0.36 },
+             { tool: 'get_state', summary: '确认计算器显示 46，前台窗口正确', ok: true, verified: true, elapsed_s: 0.42 }];
+      const S2 = scenario === 'long'
+        ? [{ tool: 'get_state', summary: '查看当前桌面与正在使用的应用', ok: true, verified: true, elapsed_s: 0.36 },
+           { tool: 'write_text', summary: '整理说明内容并写入结果', ok: true, verified: true, elapsed_s: 0.54 }]
+        : [{ tool: 'open_app', summary: '打开夸克浏览器', ok: true, verified: true, elapsed_s: 1.12 },
+           { tool: 'browser_open', summary: '在夸克中搜索「冒险王」', ok: true, verified: true, elapsed_s: 0.94 },
+           { tool: 'browser_read', summary: '读取搜索结果页，确认结果与「冒险王」相关', ok: true, verified: true, elapsed_s: 0.68 }];
+      const A1 = scenario === 'ask'
+        ? { success: false, need_user: true, answer: '你想计算什么算式呢？告诉我具体的数字，例如「12 + 34」，我就打开计算器帮你算。', error: null }
+        : scenario === 'fail'
+          ? { success: false, need_user: false, answer: '很抱歉，没有找到这个应用，所以没能完成任务。\n\n可以确认一下应用名称，或者告诉我它大概安装在哪里，我再试一次。', error: 'open_app 失败：未找到匹配的应用' }
+          : { success: true, need_user: false, answer: '已打开「计算器」并完成计算：\n\n**12 + 34 = 46**\n\n计算器窗口保持打开，方便你继续使用。', error: null };
+      const A2 = scenario === 'long'
+        ? { success: true, need_user: false, answer: longScript().answer, error: null }
+        : { success: true, need_user: false, answer: '已在夸克浏览器中搜索「冒险王」，搜索结果页已打开。\n\n页面保持打开，你可以直接查看结果。', error: null };
+      const sum = (steps) => Number(steps.reduce((n, s) => n + (Number(s.elapsed_s) || 0), 0).toFixed(2));
+      // Schedules speech_started → partial* → voice_final relative to `base`; returns final time.
+      const speak = (base, parts, finalText, finalExtra, onFinal) => {
+        later(() => { if (st.voiceRunning) emit('voice_speech_started', {}); }, base);
+        parts.forEach((text, i) => later(() => { if (st.voiceRunning) emit('voice_partial', { text: text }); }, base + 150 + i * 300));
+        const finalAt = base + 150 + Math.max(0, parts.length - 1) * 300 + 220;
+        later(() => {
+          if (!st.voiceRunning) return;
+          emit('voice_final', Object.assign({ text: finalText }, finalExtra || {}));
+          if (onFinal) onFinal();
+        }, finalAt);
+        return finalAt;
+      };
+      const parts1 = scenario === 'ask' ? ['帮我', '帮我算', '帮我算一下'] : ['打开', '打开计算器，', '打开计算器，计算 12', '打开计算器，计算 12 + 34', T1];
+      const parts2 = ['再打开', '再打开夸克', '再打开夸克搜索', '再打开夸克搜索冒险王', T2];
+
+      emitVoiceState('connecting', { message: '正在连接语音前厅…' });
+      later(() => {
+        if (!st.voiceRunning) return;
+        emitVoiceState('listening', { message: '正在听，请说话…' });
+        later(() => { if (st.voiceRunning) runFirst(); }, 520);
+      }, 430);
+
+      function runFirst() {
+        const final1At = speak(0, parts1, T1, { executing: true, queued: false }, () => {
+          emit('voice_task_start', { task: T1 });
+          emitVoiceState('executing', { task: T1, queued: 0, message: '正在执行语音任务…' });
+        });
+        const stepsStart = final1At + 140;
+        S1.forEach((s, i) => later(() => {
+          if (!st.voiceRunning) return;
+          emit('voice_step', { turn: i + 1, tool: s.tool, summary: s.summary, ok: s.ok !== false, verified: !!s.verified, elapsed_s: s.elapsed_s == null ? null : s.elapsed_s });
+        }, stepsStart + i * 520));
+        // Deliberately keep task 1 running long enough for the user to interrupt with a second
+        // sentence (→ queued) before the first answer lands (mirrors the real voice flow).
+        const a1At = stepsStart + S1.length * 520 + 900;
+        later(() => {
+          if (!st.voiceRunning) return;
+          emit('voice_answer', { task: T1, success: A1.success, answer: A1.answer, steps: S1.length, elapsed_s: sum(S1) || 0.6, error: A1.error, need_user: A1.need_user, model: st.settings.model });
+        }, a1At);
+        if (scenario === 'ask' || scenario === 'fail') {
+          later(() => { if (st.voiceRunning) emitVoiceState('listening', { message: '正在听，请说话…' }); }, a1At + 320);
+          return;
+        }
+        // Second utterance arrives while task 1 is executing → queued (position 1).
+        const base2 = final1At + 420;
+        speak(base2, parts2, T2, { executing: true, queued: true, position: 1 }, () => {
+          emit('voice_queued', { text: T2, position: 1 });
+        });
+        const start2At = a1At + 360;
+        later(() => {
+          if (!st.voiceRunning) return;
+          emit('voice_task_start', { task: T2 });
+          emitVoiceState('executing', { task: T2, queued: 0, message: '正在执行语音任务…' });
+        }, start2At);
+        const steps2Start = start2At + 520;
+        S2.forEach((s, i) => later(() => {
+          if (!st.voiceRunning) return;
+          emit('voice_step', { turn: i + 1, tool: s.tool, summary: s.summary, ok: s.ok !== false, verified: !!s.verified, elapsed_s: s.elapsed_s == null ? null : s.elapsed_s });
+        }, steps2Start + i * 500));
+        const a2At = steps2Start + S2.length * 500 + 380;
+        later(() => {
+          if (!st.voiceRunning) return;
+          emit('voice_answer', { task: T2, success: A2.success, answer: A2.answer, steps: S2.length, elapsed_s: sum(S2), error: A2.error, need_user: A2.need_user, model: st.settings.model });
+          later(() => { if (st.voiceRunning) emitVoiceState('listening', { message: '正在听，请说话…' }); }, 300);
+        }, a2At);
+      }
+    }
+
     const invoke = async function (name, args) {
       const a = Array.isArray(args) ? args : [];
       switch (name) {
@@ -520,7 +667,7 @@
           await sleep(Math.max(40, Math.round(200 / st.speed)));
           return {
             ok: true,
-            version: '0.2.0',
+            version: '0.2.1',
             app_name: '落子 Luozi v2',
             settings: Object.assign({}, st.settings),
             has_api_key: st.hasKey,
@@ -529,7 +676,13 @@
             history: st.history.slice(-5).map((h) => Object.assign({}, h)),
             paths: Object.assign({}, MOCK_PATHS),
             frozen: false,
-            mock: true
+            mock: true,
+            compact: st.compact,
+            voice: {
+              running: st.voiceRunning,
+              state: st.voiceRunning ? st.voiceState : 'idle',
+              language: st.voiceLanguage
+            }
           };
         }
         case 'poll_events': {
@@ -602,14 +755,27 @@
           await sleep(Math.max(60, Math.round(520 / st.speed)));
           if (st.voiceFailNext) {
             st.voiceFailNext = false;
-            return { ok: false, message: '启动语音前厅失败：未找到麦克风设备（演示）' };
+            return { ok: false, running: false, language: st.voiceLanguage, message: '启动语音前厅失败：未找到麦克风设备（演示）' };
           }
           const already = st.voiceRunning;
-          st.voiceRunning = true;
+          if (!already) {
+            st.voiceRunning = true;
+            st.voiceState = 'connecting';
+            startVoiceFlow();
+          }
           return {
-            ok: true, already_running: already,
+            ok: true, already_running: already, running: true, language: st.voiceLanguage,
             message: already ? '语音前厅已在运行（独立窗口）' : '语音前厅已启动（独立窗口）；按 Ctrl+C 停止'
           };
+        }
+        case 'set_compact': {
+          await sleep(Math.max(20, Math.round(110 / st.speed)));
+          const raw = a[0];
+          const flag = typeof raw === 'string'
+            ? ['1', 'true', 'yes', 'on'].indexOf(raw.trim().toLowerCase()) >= 0
+            : !!raw;
+          st.compact = flag;
+          return { ok: true, compact: flag, width: 440, height: flag ? 360 : 700 };
         }
         case 'minimize': return { ok: true };
         case 'hide_window': return { ok: true };
@@ -621,7 +787,7 @@
     };
     const has = function (name) {
       return ['bootstrap', 'poll_events', 'run_task', 'clear_history', 'get_status', 'save_settings', 'test_api',
-        'voice_start', 'minimize', 'hide_window', 'show_window', 'open_data_dir', 'quit_app'].indexOf(name) >= 0;
+        'voice_start', 'set_compact', 'minimize', 'hide_window', 'show_window', 'open_data_dir', 'quit_app'].indexOf(name) >= 0;
     };
     return {
       invoke: invoke,
@@ -635,7 +801,33 @@
         calcNext: function () { st.forceScenario = 'calc'; },
         testFailNext: function () { st.testFailNext = true; },
         voiceFailNext: function () { st.voiceFailNext = true; },
-        snapshot: function () { return { settings: Object.assign({}, st.settings), hasKey: st.hasKey, queue: st.queue.slice(), current: st.current, history: st.history.slice(), events: st.events.length }; },
+        voiceLongNext: function () { st.voiceScenario = 'long'; },
+        voiceFailAnswerNext: function () { st.voiceScenario = 'fail'; },
+        voiceAskNext: function () { st.voiceScenario = 'ask'; },
+        voiceExit: function () {
+          if (!st.voiceRunning) return false;
+          st.voiceRunning = false;
+          st.voiceState = 'exited';
+          emit('voice_exit', { running: false, code: 0, message: '语音前厅已停止' });
+          return true;
+        },
+        voiceError: function (message) {
+          if (!st.voiceRunning) return false;
+          emitVoiceState('error', { message: String(message || '语音识别连接中断（演示）') });
+          // The real voice process stops emitting after an error; freeze the mock flow so
+          // the error state stays observable until voiceExit() is called.
+          clearTimers();
+          st.voiceRunning = true;
+          st.voiceState = 'error';
+          return true;
+        },
+        snapshot: function () {
+          return {
+            settings: Object.assign({}, st.settings), hasKey: st.hasKey, queue: st.queue.slice(), current: st.current,
+            history: st.history.slice(), events: st.events.length,
+            compact: st.compact, voiceRunning: st.voiceRunning, voiceState: st.voiceState, voiceLanguage: st.voiceLanguage
+          };
+        },
         reset: function () {
           clearTimers();
           st.settings = Object.assign({}, DEFAULT_SETTINGS);
@@ -649,6 +841,9 @@
           st.testFailNext = false;
           st.voiceFailNext = false;
           st.voiceRunning = false;
+          st.voiceState = 'idle';
+          st.voiceScenario = 'normal';
+          st.compact = false;
         }
       }
     };
@@ -656,7 +851,15 @@
 
   /* ── API bridge ───────────────────────────────────────────────────────── */
   function bridgeReady() {
-    return !!(window.pywebview && window.pywebview.api);
+    // `window.pywebview.api` may exist before AppApi methods are injected (pywebview on
+    // WebView2 can be a tick late). Only treat the bridge as ready once `bootstrap` is
+    // actually callable — otherwise we would race into a false "接口不可用" error.
+    try {
+      const api = window.pywebview && window.pywebview.api;
+      return !!(api && typeof api.bootstrap === 'function');
+    } catch (e) {
+      return false;
+    }
   }
   function hasApi(name) {
     if (S.mode === 'mock') return Mock.has(name);
@@ -829,12 +1032,73 @@
   }
   function isClearedEvent(ev) {
     if (!S.clear) return false;
+    // "清空历史" only clears completed *typed* tasks; voice records live in their own
+    // panel and are always replayed so the compact voice window keeps its context.
+    if (String(ev.type || '').indexOf('voice_') === 0) return false;
     const id = Number(ev.id);
     const ts = Number(ev.ts);
     if (!Number.isFinite(id) || !Number.isFinite(ts)) return false;
     return id <= S.clear.mark && ts <= S.clear.ts + 0.6;
   }
   function queueKey() { return S.queue.join('\u0001'); }
+
+  /* ── Voice state helpers (voice_* events, v2.1) ───────────────────────── */
+  function voiceHasRecords() {
+    const v = S.voice;
+    return !!(v && (v.partial || v.lastFinal || v.finals.length || v.tasks.length || v.queued.length));
+  }
+  function voiceLatestCard() {
+    const ts = S.voice.tasks;
+    return ts.length ? ts[ts.length - 1] : null;
+  }
+  function newVoiceCard(task, state) {
+    const card = {
+      id: 'v' + (++S.voiceSeq),
+      task: String(task == null ? '' : task) || '语音任务',
+      state: state || 'running',
+      steps: [],
+      answer: '',
+      error: '',
+      success: false,
+      needUser: false,
+      elapsed: null,
+      stepsCount: null,
+      model: S.settings.model,
+      startedAt: now(),
+      finishedAt: null,
+      answerOpen: false,
+      demo: S.mode === 'mock'
+    };
+    S.voice.tasks.push(card);
+    return card;
+  }
+  function trimVoiceTasks() {
+    const v = S.voice;
+    const isActive = (c) => c.state === 'running' || c.state === 'awaiting';
+    const completed = v.tasks.filter((c) => !isActive(c));
+    const keep = {};
+    completed.slice(-3).forEach((c) => { keep[c.id] = true; });
+    v.tasks = v.tasks.filter((c) => isActive(c) || keep[c.id]);
+  }
+  function addVoiceQueued(task, position) {
+    const text = String(task == null ? '' : task).trim();
+    if (!text) return;
+    const q = S.voice.queued;
+    const raw = Number(position);
+    const pos = Number.isFinite(raw) && raw > 0 ? raw : q.length + 1;
+    const existing = q.find((x) => x.task === text);
+    if (existing) { existing.position = pos; } else { q.push({ task: text, position: pos }); }
+    q.sort((a, b) => a.position - b.position);
+    if (q.length > 5) q.length = 5;
+  }
+  function removeVoiceQueued(task, shiftFallback) {
+    const text = String(task == null ? '' : task).trim();
+    const q = S.voice.queued;
+    for (let i = 0; i < q.length; i++) {
+      if (q[i].task === text) { q.splice(i, 1); return; }
+    }
+    if (shiftFallback && q.length) q.shift();
+  }
 
   function handleEvent(ev, flags, replay) {
     if (!ev || typeof ev !== 'object') return;
@@ -990,6 +1254,181 @@
         if (typeof st.running === 'boolean') S.serverRunning = st.running;
         if (st.current_task) S.currentTask = String(st.current_task);
         flags.chrome = true;
+        break;
+      }
+
+      /* ── Voice front-desk events (v2.1) ──────────────────────────────── */
+      case 'voice_state': {
+        const v = S.voice;
+        const prevState = v.state;
+        const prevRunning = v.running;
+        if (typeof ev.running === 'boolean') v.running = ev.running;
+        let nextState = String(ev.state || v.state || 'idle');
+        if (nextState === 'stopped') nextState = 'exited';
+        if (nextState === 'exited') v.running = false;
+        if (!v.running && nextState !== 'error' && nextState !== 'exited') nextState = 'idle';
+        v.state = nextState;
+        if (ev.language) v.language = String(ev.language);
+        if (ev.message != null) v.message = String(ev.message);
+        if (nextState !== 'listening' && nextState !== 'executing') {
+          v.partial = '';
+          v.speechActive = false;
+        }
+        if (nextState === 'error' && prevState !== 'error') {
+          flags.voiceError = v.message || '语音前厅出错';
+        }
+        if (nextState === 'exited' && prevRunning && !replay) flags.voiceExit = true;
+        flags.voice = true;
+        break;
+      }
+      case 'voice_speech_started': {
+        const v = S.voice;
+        v.partial = '';
+        v.speechActive = true;
+        if (!v.running) v.running = true;
+        // Don't hide a reported voice error behind the next speech event.
+        if (v.state !== 'executing' && v.state !== 'error') v.state = 'listening';
+        flags.voice = true;
+        break;
+      }
+      case 'voice_partial': {
+        const v = S.voice;
+        v.partial = String(ev.text == null ? '' : ev.text);
+        v.speechActive = true;
+        if (!v.running) v.running = true;
+        if (v.state === 'idle' || v.state === 'exited' || v.state === 'connecting') v.state = 'listening';
+        flags.voice = true;
+        break;
+      }
+      case 'voice_final': {
+        const v = S.voice;
+        const text = String(ev.text == null ? '' : ev.text).trim();
+        v.partial = '';
+        v.speechActive = false;
+        if (text) {
+          v.lastFinal = text;
+          v.lastFinalExecuting = !!ev.executing;
+          v.lastFinalQueued = !!ev.queued;
+          v.lastFinalIgnored = !!ev.ignored;
+          v.finals.push({
+            text: text, ts: now() / 1000, executing: !!ev.executing, queued: !!ev.queued,
+            position: Number.isFinite(Number(ev.position)) ? Number(ev.position) : null, ignored: !!ev.ignored
+          });
+          if (v.finals.length > VOICE_KEEP_FINALS) v.finals.shift();
+          if (ev.queued) addVoiceQueued(text, ev.position);
+        }
+        flags.voice = true;
+        break;
+      }
+      case 'voice_queued': {
+        const text = String(ev.text == null ? '' : ev.text).trim();
+        if (text) addVoiceQueued(text, ev.position);
+        flags.voice = true;
+        break;
+      }
+      case 'voice_task_start': {
+        const v = S.voice;
+        const task = String(ev.task || v.lastFinal || '语音任务').trim() || '语音任务';
+        removeVoiceQueued(task, true);
+        let card = null;
+        for (let i = v.tasks.length - 1; i >= 0; i--) {
+          if (v.tasks[i].state === 'awaiting' && v.tasks[i].task === task) { card = v.tasks[i]; break; }
+        }
+        if (!card) card = newVoiceCard(task, 'running');
+        card.state = 'running';
+        card.demo = S.mode === 'mock';
+        if (!card.startedAt) card.startedAt = now();
+        v.current = card.id;
+        if (!v.running) v.running = true;
+        v.state = 'executing';
+        if (v.lastFinal === task) { v.lastFinalQueued = false; v.lastFinalExecuting = true; }
+        flags.voice = true;
+        break;
+      }
+      case 'voice_step': {
+        const v = S.voice;
+        const evTask = ev.task == null ? '' : String(ev.task);
+        let card = null;
+        for (let i = v.tasks.length - 1; i >= 0; i--) {
+          const c = v.tasks[i];
+          if ((c.state === 'running' || c.state === 'awaiting') && (!evTask || c.task === evTask)) { card = c; break; }
+        }
+        if (!card) {
+          for (let i = v.tasks.length - 1; i >= 0; i--) {
+            if (v.tasks[i].state === 'running' || v.tasks[i].state === 'awaiting') { card = v.tasks[i]; break; }
+          }
+        }
+        // Handles payloads without `task` (the real voice.py only sends tool/summary/...).
+        if (!card) card = newVoiceCard(evTask || v.lastFinal || '语音任务', 'running');
+        if (card.state === 'awaiting') { card.state = 'running'; if (!card.startedAt) card.startedAt = now(); }
+        const elapsed = Number(ev.elapsed_s);
+        card.steps.push({
+          tool: String(ev.tool || ''),
+          summary: String(ev.summary == null ? '' : ev.summary),
+          ok: ev.ok !== false,
+          verified: !!ev.verified,
+          elapsed_s: ev.elapsed_s != null && Number.isFinite(elapsed) ? elapsed : null,
+          turn: ev.turn == null ? null : ev.turn
+        });
+        v.state = 'executing';
+        flags.voice = true;
+        break;
+      }
+      case 'voice_answer': {
+        const v = S.voice;
+        const task = String(ev.task == null ? '' : ev.task).trim();
+        let card = null;
+        for (let i = v.tasks.length - 1; i >= 0; i--) {
+          const c = v.tasks[i];
+          if ((c.state === 'running' || c.state === 'awaiting') && (!task || c.task === task)) { card = c; break; }
+        }
+        if (!card) {
+          for (let i = v.tasks.length - 1; i >= 0; i--) {
+            if (v.tasks[i].state === 'running' || v.tasks[i].state === 'awaiting') { card = v.tasks[i]; break; }
+          }
+        }
+        if (!card) card = newVoiceCard(task || '语音任务', 'running');
+        const success = !!ev.success;
+        const needUser = !!ev.need_user;
+        card.task = task || card.task;
+        card.state = success ? 'done' : (needUser ? 'ask' : 'fail');
+        card.success = success;
+        card.needUser = needUser;
+        card.answer = String(ev.answer == null ? '' : ev.answer);
+        card.error = ev.error == null ? '' : String(ev.error);
+        card.elapsed = Number.isFinite(Number(ev.elapsed_s)) ? Number(ev.elapsed_s) : null;
+        card.stepsCount = Number.isFinite(Number(ev.steps)) ? Number(ev.steps) : card.steps.length;
+        card.model = ev.model || S.settings.model;
+        card.finishedAt = now();
+        card.answerOpen = false;
+        if (v.lastFinal === card.task) { v.lastFinalQueued = false; v.lastFinalExecuting = false; }
+        removeVoiceQueued(card.task, false);
+        if (v.current === card.id) v.current = null;
+        v.lastAnswer = {
+          id: card.id, task: card.task, success: success, needUser: needUser, error: card.error,
+          answer: card.answer, elapsed: card.elapsed, steps: card.stepsCount, at: now()
+        };
+        if (v.running) v.state = v.queued.length ? 'executing' : 'listening';
+        trimVoiceTasks();
+        S.compactForceScroll = true;
+        flags.voice = true;
+        flags.voiceAnswer = { task: card.task, success: success, needUser: needUser, error: card.error };
+        break;
+      }
+      case 'voice_exit': {
+        const v = S.voice;
+        const wasRunning = v.running;
+        v.running = false;
+        v.state = 'exited';
+        v.partial = '';
+        v.speechActive = false;
+        v.queued = [];
+        v.current = null;
+        v.exitCode = ev.code == null ? null : ev.code;
+        if (ev.message) v.message = String(ev.message);
+        else if (!v.message) v.message = '语音前厅已停止';
+        if (!replay && wasRunning) flags.voiceExit = true;
+        flags.voice = true;
         break;
       }
       default:
@@ -1476,6 +1915,18 @@
     els.brandState.dataset.state = phase;
     els.brandStateText.textContent = phase === 'offline' ? '离线' : phase === 'running' ? '执行中' : phase === 'queued' ? '排队中' : '在线';
     els.brandState.title = phase === 'offline' ? '本地服务连接中断' : phase === 'running' ? '落子正在执行任务' : phase === 'queued' ? '有任务等待执行' : '本地服务在线';
+    if (S.compact) {
+      // Compact titlebar reflects the voice front-desk, not the typed task queue.
+      const vs = voiceStatusInfo();
+      const bstate = S.offline ? 'offline' : (S.voice.running ? (S.voice.state === 'executing' ? 'queued' : 'running') : (S.voice.state === 'error' ? 'offline' : 'idle'));
+      els.brandState.dataset.state = bstate;
+      els.brandStateText.textContent = S.offline ? '离线'
+        : S.voice.running ? (S.voice.state === 'executing' ? '执行中' : '语音中')
+          : (S.voice.state === 'error' ? '离线' : '在线');
+      els.brandState.title = S.offline ? '本地服务连接中断'
+        : S.voice.running ? ('语音前厅：' + (vs.text || '运行中'))
+          : S.voice.state === 'error' ? '语音前厅出错' : '本地服务在线';
+    }
 
     els.footerModelText.textContent = S.settings.model || '—';
     els.footerModel.title = '当前 Planner 模型：' + (S.settings.model || '—');
@@ -2043,19 +2494,23 @@
     S.pollFailures += 1;
     if (S.pollFailures >= 3 && !S.offline) {
       S.offline = true;
-      renderChrome();
-      if (S.booted) renderFeed({ preserve: true });
+      if (S.booted) {
+        renderFeed({ preserve: true });
+        refreshVoiceUI();
+      }
     }
     S.lastPollError = errText(err);
   }
   function handlePollPayload(res, startedAt) {
     const p = normalizePoll(res);
     const beforeQueue = queueKey();
-    const flags = { cards: false, queue: false, answerInfo: null, errorMsg: null, cleanup: null, chrome: false };
+    const flags = { cards: false, queue: false, answerInfo: null, errorMsg: null, cleanup: null, chrome: false, voice: false, voiceAnswer: null, voiceError: null, voiceExit: false };
+    let recovered = false;
     if (S.offline) {
       S.offline = false;
       S.pollFailures = 0;
       flags.chrome = true;
+      recovered = true;
       renderFeed({ preserve: true });
       toast('已重新连接到本地服务', 'success', 2600);
     }
@@ -2097,6 +2552,26 @@
       }
     }
     if (flags.errorMsg) toast('落子遇到问题：' + truncate(flags.errorMsg, 80), 'error', 4800);
+
+    // ── voice_* events (v2.1) ──────────────────────────────────────────
+    if (flags.voice || flags.voiceAnswer || flags.voiceError || flags.voiceExit || recovered) {
+      refreshVoiceUI();
+    }
+    if (flags.voiceAnswer) {
+      const a = flags.voiceAnswer;
+      const shortTask = truncate(a.task, 16);
+      announce('语音任务完成：' + shortTask);
+      if (a.success) {
+        if (!S.compact) toast('语音任务完成 · ' + shortTask, 'success', 3000);
+      } else if (a.needUser) {
+        toast('语音任务需要补充 · ' + shortTask, 'warn', 3600);
+      } else {
+        announce('语音任务未能完成：' + shortTask);
+        toast('语音任务未能完成 · ' + truncate(a.error || '详情见语音卡片', 44), 'error', 4800);
+      }
+    }
+    if (flags.voiceError) toast('语音前厅出错：' + truncate(flags.voiceError, 70), 'error', 5000);
+    if (flags.voiceExit) toast('语音前厅已停止', 'info', 2800);
   }
 
   async function pollOnce() {
@@ -2190,16 +2665,404 @@
     els.voiceStatus.hidden = true;
     els.voiceStatus.innerHTML = '';
   }
+  /* ── Voice UI: status, full-window strip, compact voice mini window ───── */
+  function voiceStatusInfo() {
+    const v = S.voice;
+    if (S.offline) return { state: 'offline', text: '连接中断 · 重试中' };
+    const q = v.queued.length;
+    if (v.running) {
+      if (v.state === 'executing') return { state: 'executing', text: q ? ('正在执行 · 排队 ' + q) : '正在执行…' };
+      if (v.state === 'connecting') return { state: 'connecting', text: q ? ('正在连接 · 排队 ' + q) : '正在连接…' };
+      if (v.state === 'error') return { state: 'error', text: '语音出错' };
+      if (v.state === 'idle') return { state: 'idle', text: q ? ('语音待机 · 排队 ' + q) : '语音待机' };
+      return { state: 'listening', text: q ? ('正在听 · 排队 ' + q) : '正在听…' };
+    }
+    if (v.state === 'error') return { state: 'error', text: '语音出错' };
+    if (v.state === 'exited' || voiceHasRecords()) return { state: 'exited', text: '语音已停止' };
+    return { state: 'idle', text: '语音待命' };
+  }
+  function waveHtml(count) {
+    let h = '<span class="wave" aria-hidden="true">';
+    for (let i = 0; i < (count || 5); i++) h += '<i></i>';
+    return h + '</span>';
+  }
+  function voiceToolLabel(tool) {
+    return TOOL_META[tool] || { label: tool || '步骤', icon: 'terminal' };
+  }
+  function voiceCardMeta(card) {
+    const parts = [];
+    const n = Math.max(card.stepsCount == null ? 0 : card.stepsCount, card.steps.length);
+    if (n > 0) parts.push(n + ' 步');
+    if (card.elapsed != null && !(card.elapsed === 0 && card.state === 'ask')) parts.push(fmtDur(card.elapsed));
+    return parts.join(' · ') || '刚刚完成';
+  }
+  function flattenMd(text) {
+    return String(text == null ? '' : text).replace(/\*\*|__|`/g, '').replace(/\s+/g, ' ').trim();
+  }
+
+  function compactEmptyHtml() {
+    return '<div class="cv-empty" role="status">' +
+      '<span class="cv-empty__orb" aria-hidden="true">' + icon('wave') + '</span>' +
+      '<span class="cv-empty__title">点击语音，说话即可</span>' +
+      '<span class="cv-empty__sub">识别语言文字会实时出现在这里 · 支持中文自动识别</span>' +
+    '</div>';
+  }
+
+  function compactQueueHtml() {
+    const q = S.voice.queued;
+    if (!q.length) return '';
+    const text = q.map((x) => x.task).join('  ·  ');
+    return '<div class="cv__queue" aria-label="语音任务排队">' + icon('list') + '<b>待执行 ' + q.length + '</b><span title="' + esc(text) + '">' + esc(text) + '</span></div>';
+  }
+
+  function compactAnswerHtml() {
+    const card = voiceLatestCard();
+    if (!card) return '';
+    if (card.state === 'running' || card.state === 'awaiting') {
+      const lastStep = card.steps.length ? card.steps[card.steps.length - 1] : null;
+      let stepHtml;
+      if (lastStep) {
+        const meta = voiceToolLabel(lastStep.tool);
+        stepHtml = '<div class="cv-ans__step">' + icon(meta.icon) + '<span><b>' + esc(meta.label) + '</b> · ' + esc(truncate(lastStep.summary || '', 72)) + '</span></div>';
+      } else {
+        stepHtml = '<div class="cv-ans__step cv-ans__step--thinking"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>落子正在理解任务…</span></div>';
+      }
+      return '<section class="cv-ans cv-ans--running" aria-label="正在执行的语音任务">' +
+        '<div class="cv-ans__head"><span class="state-badge state-badge--running"><span class="state-spinner" aria-hidden="true"></span><span>执行中</span></span><span class="cv-ans__kind">' + icon('mic') + '语音任务</span><span class="cv-ans__meta">' + (card.steps.length ? card.steps.length + ' 步' : '刚刚开始') + '</span></div>' +
+        '<div class="cv-ans__task" title="' + esc(card.task) + '">' + esc(card.task) + '</div>' +
+        stepHtml +
+      '</section>';
+    }
+    const fail = card.state === 'fail';
+    const ask = card.state === 'ask';
+    const cls = fail ? ' cv-ans--fail' : ask ? ' cv-ans--ask' : '';
+    const raw = card.answer || '';
+    const hasBody = !!raw.trim();
+    const copied = S.copyVoiceId === card.id;
+    const badgeMap = {
+      done: { cls: 'done', ico: 'check', text: '已完成' },
+      fail: { cls: 'fail', ico: 'alert-triangle', text: '未能完成' },
+      ask: { cls: 'ask', ico: 'help', text: '需要补充' }
+    };
+    const b = badgeMap[card.state] || badgeMap.done;
+    let h = '<section class="cv-ans' + cls + '" aria-label="语音任务答案">';
+    h += '<div class="cv-ans__head"><span class="state-badge state-badge--' + b.cls + '">' + icon(b.ico) + '<span>' + b.text + '</span></span><span class="cv-ans__kind">' + icon('mic') + '语音任务</span><span class="cv-ans__meta">' + esc(voiceCardMeta(card)) + '</span>';
+    if (hasBody) h += '<button class="cv-ans__copy' + (copied ? ' is-done' : '') + '" type="button" data-caction="copy-voice" data-vid="' + card.id + '" title="' + (copied ? '已复制' : '复制答复') + '" aria-label="复制答复">' + icon(copied ? 'check' : 'copy') + '</button>';
+    h += '</div>';
+    h += '<div class="cv-ans__task" title="' + esc(card.task) + '">' + esc(card.task) + '</div>';
+    if (hasBody) {
+      h += '<div class="answer__body cv-ans__body" data-vbody="' + card.id + '">' + richText(raw) + '</div>';
+      h += '<button class="answer__more cv-ans__more" type="button" data-caction="toggle-voice-answer" data-vid="' + card.id + '" aria-expanded="' + (card.answerOpen ? 'true' : 'false') + '" hidden>' + icon('chevron-down') + '<span>' + (card.answerOpen ? '收起' : '展开全文') + '</span></button>';
+    } else if (!card.error) {
+      h += '<div class="answer__body cv-ans__body">' + richText(fail ? '任务没有完成，但落子没有留下更多说明。' : '任务已完成。') + '</div>';
+    }
+    if (card.error) h += '<div class="answer__error cv-ans__error">' + icon('alert-circle') + '<span>' + esc(card.error) + '</span></div>';
+    if (ask && !card.error) h += '<div class="answer__hint cv-ans__hint">' + icon('info') + '<span>补充信息后，重新提交任务即可继续。</span></div>';
+    h += '</section>';
+    return h;
+  }
+
+  function compactContentHtml() {
+    const v = S.voice;
+    const partial = v.partial || '';
+    const final = v.lastFinal || '';
+    const trulyEmpty = !partial && !final && !v.tasks.length && !v.queued.length && !v.running && v.state !== 'error';
+    let h = '';
+    if (trulyEmpty) return compactEmptyHtml();
+
+    let tstate = 'listen';
+    let speech = '';
+    if (partial) {
+      tstate = 'partial';
+      speech = '<div class="cv__speech"><p class="cv__speech-text">' + esc(partial) + '<span class="cv__caret" aria-hidden="true"></span></p></div>';
+    } else if (v.speechActive) {
+      tstate = 'listen';
+      speech = '<div class="cv__listen">' + waveHtml(5) + '<span class="cv__listen-text">正在听，请说话…</span></div>';
+    } else if (final) {
+      tstate = 'final';
+      const tag = v.lastFinalQueued ? 'queued' : (v.lastFinalExecuting && v.running ? 'executing' : 'done');
+      const tagText = tag === 'queued' ? '已排队' : tag === 'executing' ? '执行中' : (v.lastFinalIgnored ? '未执行' : '已识别');
+      speech = '<div class="cv__speech"><p class="cv__speech-text">' + esc(final) + '</p><span class="cv__final-tag" data-tag="' + tag + '">' + icon(tag === 'queued' ? 'clock' : 'check') + tagText + '</span></div>';
+    } else {
+      let hint;
+      if (v.state === 'error') hint = v.message || '语音前厅出错，可点「启动语音」重试';
+      else if (v.state === 'connecting') hint = v.message || '正在连接语音前厅…';
+      else if (v.state === 'executing') hint = '正在执行语音任务，可以继续说话排队…';
+      else if (v.running) hint = v.message || '正在听，请说话…';
+      else if (v.queued.length) hint = '等待执行语音任务…';
+      else hint = v.message || '正在听，请说话…';
+      speech = '<div class="cv__listen">' + ((v.running || v.queued.length) ? waveHtml(5) : icon('wave')) + '<span class="cv__listen-text">' + esc(hint) + '</span></div>';
+    }
+    let lastHtml = '';
+    if ((partial || v.speechActive) && final) {
+      lastHtml = '<div class="cv__last">' + icon('check') + '<span>上一句</span><b title="' + esc(final) + '">' + esc(final) + '</b></div>';
+    }
+    h += '<div class="cv__transcript" data-state="' + tstate + '" role="status" aria-live="polite">' + speech + lastHtml + '</div>';
+    if (v.state === 'error' && v.message) {
+      h += '<div class="cv__notice" data-state="error" role="alert">' + icon('alert-circle') + '<span>语音前厅出错：' + esc(v.message) + '。可以点「启动语音」重试，或在语音窗口查看详情。</span></div>';
+    }
+    h += compactAnswerHtml();
+    h += compactQueueHtml();
+    return h;
+  }
+
+  function hydrateCompactClamp() {
+    const bodies = $$('.cv-ans__body[data-vbody]', els.cInner || document);
+    for (let i = 0; i < bodies.length; i++) {
+      const body = bodies[i];
+      const id = body.getAttribute('data-vbody');
+      const card = S.voice.tasks.find((c) => c.id === id);
+      if (!card) continue;
+      const ansEl = body.parentElement;
+      const more = ansEl ? ansEl.querySelector('.cv-ans__more') : null;
+      body.classList.remove('is-clamped');
+      const full = body.scrollHeight;
+      const overflow = full > 84;
+      if (!more) continue;
+      if (!overflow) { more.hidden = true; continue; }
+      more.hidden = false;
+      if (card.answerOpen) {
+        body.classList.remove('is-clamped');
+        more.setAttribute('aria-expanded', 'true');
+        const sp = more.querySelector('span'); if (sp) sp.textContent = '收起';
+      } else {
+        body.classList.add('is-clamped');
+        more.setAttribute('aria-expanded', 'false');
+        const sp = more.querySelector('span'); if (sp) sp.textContent = '展开全文 · ' + String(card.answer || '').length + ' 字';
+      }
+    }
+  }
+
+  function updateCompactVoiceButton() {
+    if (!els.cBtnVoice) return;
+    const pending = S.voicePending;
+    const running = S.voice.running;
+    els.cBtnVoice.classList.toggle('is-loading', pending);
+    els.cBtnVoice.classList.toggle('is-running', running && !pending);
+    els.cBtnVoice.disabled = pending || !S.booted;
+    els.cBtnVoice.setAttribute('aria-label', running ? '语音前厅运行中，点击查看状态' : '启动语音');
+    els.cVoiceLabel.textContent = pending ? '启动中…' : (running ? '语音运行中' : '启动语音');
+    els.cBtnVoice.title = running ? '语音前厅已在运行（独立窗口），按 Ctrl+C 停止' : '启动语音前厅（独立窗口）';
+    const use = els.cVoiceIco ? els.cVoiceIco.querySelector('use') : null;
+    if (use) use.setAttribute('href', running && !pending ? '#i-wave' : '#i-mic');
+  }
+
+  function renderCompact() {
+    if (!els.cInner || !els.viewCompact) return;
+    const v = S.voice;
+    const sc = els.cScroll;
+    const prevTop = sc ? sc.scrollTop : 0;
+    const prevNearBottom = !sc || (sc.scrollHeight - sc.scrollTop - sc.clientHeight < 48);
+    const info = voiceStatusInfo();
+    if (els.cLangBadge) els.cLangBadge.textContent = v.language || DEFAULT_VOICE_LANGUAGE;
+    if (els.cLangPill) els.cLangPill.title = '语音输入语言：' + (v.language || DEFAULT_VOICE_LANGUAGE);
+    if (els.cOrb) els.cOrb.dataset.state = info.state;
+    if (els.cStatus) {
+      els.cStatus.dataset.state = info.state;
+      els.cStatus.title = (v.state === 'error' && v.message) ? v.message : info.text;
+    }
+    if (els.cStatusText) els.cStatusText.textContent = info.text;
+    els.cInner.innerHTML = compactContentHtml();
+    hydrateCompactClamp();
+    // Centre a lone transcript between the top row and the actions (listening / partial, no answer yet).
+    els.cInner.classList.toggle('cv__inner--solo', !els.cInner.querySelector('.cv-ans, .cv__queue, .cv-empty') && !!els.cInner.querySelector('.cv__transcript'));
+    const tr = els.cInner.querySelector('.cv__transcript');
+    if (tr) tr.scrollTop = tr.scrollHeight;
+    if (sc) {
+      if (S.compactForceScroll || prevNearBottom) sc.scrollTop = sc.scrollHeight;
+      else sc.scrollTop = Math.min(prevTop, Math.max(0, sc.scrollHeight - sc.clientHeight));
+      S.compactForceScroll = false;
+    }
+    updateCompactVoiceButton();
+    if (els.cHint) {
+      let hint;
+      if (v.running) hint = v.state === 'executing' ? '正在执行语音任务，继续说话会自动排队' : '直接说话即可 · 按 Ctrl+C 停止语音窗口';
+      else if (voiceHasRecords()) hint = '语音已停止 · 点「启动语音」再次开启';
+      else hint = '点左侧「启动语音」，说话即可';
+      els.cHint.textContent = hint;
+    }
+  }
+
+  function renderVoiceStrip() {
+    const strip = els.voiceStrip;
+    if (!strip || !els.app) return;
+    const v = S.voice;
+    const show = !S.compact && (v.running || voiceHasRecords() || (v.state === 'error' && !!v.message));
+    els.app.dataset.voice = show ? 'on' : 'off';
+    strip.hidden = !show;
+    if (!show) return;
+    const info = voiceStatusInfo();
+    if (els.vsOrb) els.vsOrb.dataset.state = info.state;
+    if (els.vsLang) els.vsLang.textContent = v.language || DEFAULT_VOICE_LANGUAGE;
+    if (els.vsStatus) {
+      els.vsStatus.dataset.state = info.state;
+      els.vsStatus.title = (v.state === 'error' && v.message) ? v.message : info.text;
+    }
+    if (els.vsStatusText) els.vsStatusText.textContent = info.text;
+    if (els.vsQueue) {
+      els.vsQueue.hidden = v.queued.length === 0;
+      els.vsQueue.textContent = v.queued.length ? '排队 ' + v.queued.length : '';
+    }
+    if (els.vsText) {
+      if (v.partial) {
+        els.vsText.innerHTML = waveHtml(4) + '<span class="vs__partial">' + esc(v.partial) + '</span><span class="vs__caret" aria-hidden="true"></span>';
+      } else if (v.speechActive) {
+        els.vsText.innerHTML = waveHtml(4) + '<span class="vs__placeholder">正在听，请说话…</span>';
+      } else if (v.lastFinal) {
+        els.vsText.innerHTML = icon('check') + '<span class="vs__final">' + esc(v.lastFinal) + '</span>';
+      } else {
+        const ph = v.running
+          ? (v.state === 'executing' ? '正在执行语音任务，可以继续说话排队…' : (v.message || '正在听，请说话…'))
+          : '点击语音，说话即可';
+        els.vsText.innerHTML = '<span class="vs__placeholder">' + esc(ph) + '</span>';
+      }
+      els.vsText.title = v.partial || v.lastFinal || '';
+    }
+    if (els.vsAnswer) {
+      const card = voiceLatestCard();
+      let prev = null;
+      if (card) {
+        if (card.state === 'running' || card.state === 'awaiting') {
+          const last = card.steps.length ? card.steps[card.steps.length - 1] : null;
+          const meta = last ? voiceToolLabel(last.tool) : null;
+          prev = { state: 'running', label: '正在执行', ico: 'sparkles', text: last ? (meta.label + ' · ' + (last.summary || '')) : card.task };
+        } else if (card.state === 'fail') {
+          prev = { state: 'fail', label: '未能完成', ico: 'alert-triangle', text: card.error || card.answer || card.task };
+        } else if (card.state === 'ask') {
+          prev = { state: 'ask', label: '想确认', ico: 'help', text: card.answer || card.task };
+        } else {
+          prev = { state: 'done', label: '最近答复', ico: 'sparkles', text: card.answer || '任务已完成' };
+        }
+      }
+      if (prev) {
+        const flat = flattenMd(prev.text);
+        els.vsAnswer.hidden = false;
+        els.vsAnswer.dataset.state = prev.state;
+        els.vsAnswer.innerHTML = icon(prev.ico) + '<b>' + prev.label + '</b><span>' + esc(flat) + '</span>';
+        els.vsAnswer.title = flat;
+      } else {
+        els.vsAnswer.hidden = true;
+        els.vsAnswer.innerHTML = '';
+        els.vsAnswer.removeAttribute('data-state');
+      }
+    }
+  }
+
+  function refreshVoiceUI() {
+    if (!els.app) return;
+    renderVoiceStrip();
+    if (S.compact) renderCompact();
+    renderChrome();
+  }
+
+  async function copyVoiceAnswer(card) {
+    if (!card) return;
+    const ok = await copyText(card.answer);
+    if (!ok) { toast('复制失败，请手动选择文字复制', 'warn', 3200); return; }
+    S.copyVoiceId = card.id;
+    if (S.copyVoiceTimer) clearTimeout(S.copyVoiceTimer);
+    S.copyVoiceTimer = setTimeout(() => {
+      S.copyVoiceId = null;
+      S.copyVoiceTimer = null;
+      if (S.compact) renderCompact();
+    }, 1700);
+    if (S.compact) renderCompact();
+    announce('已复制语音答复');
+  }
+
+  /* ── Compact mode: set_compact(true|false) + viewport fallback ────────── */
+  function applyCompact(flag, opts) {
+    opts = opts || {};
+    const next = !!flag;
+    if (!els.app) return;
+    S.compact = next;
+    S.compactAuto = !!opts.auto;
+    els.app.dataset.compact = next ? 'true' : 'false';
+    if (next) {
+      // Settings / full-window UI are unavailable in compact mode; close quietly.
+      if (S.view === 'settings') {
+        S.view = 'home';
+        els.app.dataset.view = 'home';
+        els.btnSettings.classList.remove('is-active');
+        els.btnSettings.setAttribute('aria-expanded', 'false');
+        els.viewSettings.setAttribute('aria-hidden', 'true');
+        els.viewSettings.inert = true;
+        clearArmedQuit();
+        hideFormAlert();
+      }
+      hideVoiceNotice();
+      els.viewHome.setAttribute('aria-hidden', 'true');
+      els.viewHome.inert = true;
+      els.viewSettings.setAttribute('aria-hidden', 'true');
+      els.viewSettings.inert = true;
+      els.viewCompact.removeAttribute('aria-hidden');
+      els.viewCompact.inert = false;
+      S.compactForceScroll = true;
+      renderVoiceStrip();
+      renderCompact();
+      renderChrome();
+      if (!opts.silent) announce('已缩小为语音小窗');
+      setTimeout(() => { try { if (S.compact) els.cScroll.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 80);
+    } else {
+      els.viewCompact.setAttribute('aria-hidden', 'true');
+      els.viewCompact.inert = true;
+      els.viewHome.removeAttribute('aria-hidden');
+      els.viewHome.inert = false;
+      renderVoiceStrip();
+      renderChrome();
+      if (!opts.silent) announce('已展开完整窗口');
+      setTimeout(() => { try { if (!S.compact && S.view === 'home' && S.booted) els.input.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 140);
+    }
+    if (S.mode === 'mock' && !opts.initial) {
+      // Preview convenience only: a normal browser tab usually refuses resizeTo; harmless.
+      try { window.resizeTo(440, next ? 360 : 700); } catch (e) { /* ignore */ }
+    }
+  }
+
+  async function setCompact(flag) {
+    const want = !!flag;
+    if (S.compactPending || !S.booted || S.winPending) return;
+    if (want === S.compact) return;
+    S.userTouched = true;
+    S.compactPending = true;
+    let res = null;
+    try {
+      res = await withTimeout(apiCall('set_compact', want), 7000, '切换窗口大小超时');
+    } catch (err) {
+      S.compactPending = false;
+      toast((want ? '缩小失败：' : '展开失败：') + errText(err), 'error', 4200);
+      return;
+    }
+    S.compactPending = false;
+    if (!res || res.ok === false) {
+      toast((res && (res.error || res.message)) || (want ? '缩小窗口失败' : '展开窗口失败'), 'error', 4200);
+      return;
+    }
+    applyCompact(want, { auto: false });
+  }
+
+  function handleViewportResize() {
+    if (!S.booted || S.compactPending || !els.app) return;
+    const small = window.innerHeight <= COMPACT_BREAKPOINT_HEIGHT && window.innerWidth <= COMPACT_BREAKPOINT_WIDTH;
+    if (small && !S.compact) {
+      applyCompact(true, { auto: true, silent: true });
+    } else if (!small && S.compact && (S.compactAuto || S.mode === 'real')) {
+      applyCompact(false, { auto: true, silent: true });
+    }
+  }
+
   async function startVoice(origin) {
     if (S.voicePending || !S.booted) return;
     S.voicePending = true;
     renderChrome();
+    if (S.compact) updateCompactVoiceButton();
     let res = null;
     try {
       res = await withTimeout(apiCall('voice_start'), 20000, '启动语音前厅超时');
     } catch (err) {
       S.voicePending = false;
       renderChrome();
+      if (S.compact) renderCompact();
       const msg = errText(err);
       if (origin === 'settings') showVoiceStatus('fail', msg);
       toast('语音前厅启动失败：' + msg, 'error', 5200);
@@ -2208,15 +3071,36 @@
     S.voicePending = false;
     renderChrome();
     if (res && res.ok) {
+      const v = S.voice;
       const already = !!res.already_running;
+      if (res.language) v.language = String(res.language);
+      else if (!v.language) v.language = DEFAULT_VOICE_LANGUAGE;
+      if (typeof res.running === 'boolean') v.running = res.running;
       const text = already ? '语音前厅已在运行（独立窗口），按 Ctrl+C 停止' : '语音前厅已启动（独立窗口），按 Ctrl+C 停止';
+      if (!already) {
+        v.running = true;
+        v.state = 'connecting';
+        v.message = text;
+        v.partial = '';
+        v.speechActive = false;
+        v.lastFinalExecuting = false;
+        v.lastFinalQueued = false;
+        v.queued = [];
+      } else {
+        v.running = true;
+        if (v.state === 'idle' || v.state === 'exited' || v.state === 'error') v.state = 'listening';
+        v.message = text;
+      }
       if (origin === 'home') showVoiceNotice(text);
-      else { showVoiceStatus('ok', text); toast(text, 'voice', 5600); }
+      else if (origin === 'settings') { showVoiceStatus('ok', text); toast(text, 'voice', 5600); }
+      // compact: the inline status pill / transcript already reflect connecting/listening — no toast noise.
+      refreshVoiceUI();
       announce(text);
     } else {
       const msg = (res && (res.message || res.error)) || '启动语音前厅失败，请稍后重试';
       if (origin === 'settings') showVoiceStatus('fail', msg);
       toast(msg, 'error', 5600);
+      if (S.compact) renderCompact();
     }
   }
 
@@ -2320,7 +3204,7 @@
       try { location.reload(); } catch (e) { /* ignore */ }
       return;
     }
-    setTimeout(() => { try { if (S.view === 'home') els.input.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 40);
+    setTimeout(() => { try { if (S.view === 'home' && !S.compact) els.input.focus({ preventScroll: true }); } catch (e) { /* ignore */ } }, 40);
   }
 
   /* ── Boot ─────────────────────────────────────────────────────────────── */
@@ -2376,6 +3260,20 @@
     S.lastAnswerInfo = null;
     S.quitArmed = false;
     S.booted = false;
+    // v2.1 — compact + voice records
+    S.compact = false;
+    S.compactPending = false;
+    S.compactAuto = false;
+    S.bootCompact = false;
+    S.compactForceScroll = false;
+    S.copyVoiceId = null;
+    if (S.copyVoiceTimer) { clearTimeout(S.copyVoiceTimer); S.copyVoiceTimer = null; }
+    if (S.resizeTimer) { clearTimeout(S.resizeTimer); S.resizeTimer = null; }
+    S.voice = makeVoiceState();
+    if (els.app) { els.app.dataset.compact = 'false'; els.app.dataset.voice = 'off'; }
+    if (els.viewCompact) { els.viewCompact.setAttribute('aria-hidden', 'true'); els.viewCompact.inert = true; }
+    if (els.viewHome) { els.viewHome.removeAttribute('aria-hidden'); els.viewHome.inert = false; }
+    if (els.voiceStrip) els.voiceStrip.hidden = true;
     hideVoiceNotice();
     clearVoiceStatus();
   }
@@ -2386,13 +3284,26 @@
     S.hasKey = !!(b && (b.has_api_key === true || (b.has_api_key == null && (b.api_key_configured === true || b.has_api_key === true))));
     if (b && Array.isArray(b.allowed_models) && b.allowed_models.length) S.allowedModels = b.allowed_models.map(String);
     else S.allowedModels = Object.keys(MODEL_META);
-    S.version = String((b && b.version) || '0.2.0');
+    S.version = String((b && b.version) || '0.2.1');
     S.appName = String((b && b.app_name) || '落子 Luozi v2');
     S.paths = Object.assign({ data: '', logs: '', traces: '', sandbox: '' }, (b && b.paths) || {});
     S.frozen = !!(b && b.frozen);
     S.voiceModel = String((b && b.voice_model) || DEFAULT_VOICE_MODEL);
     S.bootHistory = b && Array.isArray(b.history) ? b.history : [];
     S.bootStatus = b && b.status && typeof b.status === 'object' ? b.status : null;
+    // v2.1 — initial window mode + voice front-desk snapshot (events replay overrides it).
+    S.bootCompact = !!(b && b.compact === true);
+    const bv = b && b.voice && typeof b.voice === 'object' ? b.voice : null;
+    let bRunning = bv && typeof bv.running === 'boolean' ? bv.running : !!(b && b.voice_running === true);
+    let bState = String((bv && bv.state) || (b && b.voice_state) || (bRunning ? 'listening' : 'idle'));
+    if (bState === 'stopped') bState = 'exited';
+    if (!bRunning && bState !== 'error' && bState !== 'exited') bState = 'idle';
+    if (bState === 'exited') bRunning = false;
+    S.voice.running = bRunning;
+    S.voice.state = bState;
+    S.voice.language = String((bv && bv.language) || (b && b.voice_language) || DEFAULT_VOICE_LANGUAGE);
+    S.voice.message = '';
+    S.voice.boot = { running: bRunning, state: bState, language: S.voice.language };
     resetDraftFromSaved();
     updateStaticUI();
     syncFormUI();
@@ -2425,13 +3336,21 @@
     S.smoothScroll = false;
     renderFeed({ preserve: false });
     renderQueue();
-    renderChrome();
     renderTestResult();
+    renderChrome();
+    refreshVoiceUI();
+    // Initial layout: compact when the backend says so, ?compact=1, or the viewport is small.
+    const forceCompact = qs.get('compact') === '1';
+    const smallVp = window.innerHeight <= COMPACT_BREAKPOINT_HEIGHT && window.innerWidth <= COMPACT_BREAKPOINT_WIDTH;
+    const bootCompact = S.bootCompact === true || forceCompact || (smallVp && qs.get('compact') !== '0');
+    applyCompact(bootCompact, { auto: smallVp && S.bootCompact !== true && !forceCompact, initial: true, silent: true });
     schedulePoll();
     setTimeout(() => {
-      try { if (S.view === 'home' && S.booted) els.input.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+      try {
+        if (!S.compact && S.view === 'home' && S.booted) els.input.focus({ preventScroll: true });
+      } catch (e) { /* ignore */ }
     }, 420);
-    if (S.mode === 'mock') setTimeout(startAutoDemo, 480);
+    if (S.mode === 'mock' && !S.compact) setTimeout(startAutoDemo, 480);
   }
 
   async function boot() {
@@ -2466,21 +3385,38 @@
         setBootLoading('正在连接本地服务…');
         let b = null;
         let lastErr = null;
-        // One automatic retry: the JS API may answer a tick after the bridge appears.
-        for (let attempt = 0; attempt < 2; attempt++) {
+        // Retry policy:
+        //  * NO_API (bridge object present but AppApi methods not injected yet) → keep waiting
+        //    for `api.bootstrap` to become callable, up to ~9s, instead of erroring out early;
+        //  * any other bootstrap failure → one automatic retry, then surface the error.
+        const apiDeadline = now() + 9000;
+        let hardFailures = 0;
+        let noApiWaits = 0;
+        for (let attempt = 0; attempt < 14; attempt++) {
           try {
             b = await withTimeout(apiCall('bootstrap'), 9000, 'bootstrap 调用超时（9 秒）');
             if (b && b.ok !== false) break;
             lastErr = new Error((b && (b.error || b.message)) || 'bootstrap 返回失败');
             b = null;
+            hardFailures += 1;
+            if (hardFailures >= 2) break;
           } catch (err) {
             lastErr = err;
             b = null;
+            if (err && err.code === 'NO_API') {
+              if (now() >= apiDeadline || noApiWaits >= 10) break;
+              noApiWaits += 1;
+              setBootLoading('正在等待本地服务接口就绪…');
+              // Keep listening for the bridge until `api.bootstrap` is a function.
+              await waitForBridge(Math.max(300, Math.min(1500, apiDeadline - now())));
+              await sleep(320);
+              continue;
+            }
+            hardFailures += 1;
+            if (hardFailures >= 2) break;
           }
-          if (attempt === 0) {
-            setBootLoading('本地服务启动中，正在重试…');
-            await sleep(700);
-          }
+          setBootLoading('本地服务启动中，正在重试…');
+          await sleep(650);
         }
         if (!b) throw lastErr || new Error('bootstrap 返回失败');
         applyBootstrap(b);
@@ -2488,7 +3424,11 @@
         await initialPoll();
         finishBoot();
       } catch (err) {
-        showBootError('无法完成后端初始化：' + errText(err));
+        if (err && err.code === 'NO_API') {
+          showBootError('本地服务已连接，但接口尚未就绪（' + errText(err) + '）。首次启动时接口注入可能稍慢，请点击「重试连接」再等几秒。');
+        } else {
+          showBootError('无法完成后端初始化：' + errText(err));
+        }
       }
     } else if (needBridge) {
       if (isHttp) {
@@ -2513,14 +3453,17 @@
 
   function startAutoDemo() {
     if (S.mode !== 'mock' || !AUTO_DEMO || S.autoDemoStarted) return;
+    // The compact voice window and the mock voice flow never mix with the typed auto demo.
+    if (S.compact || S.voice.running || S.voice.state === 'executing') return;
     S.autoDemoStarted = true;
     const speed = Math.max(0.5, QUERY_SPEED);
+    const skipNow = () => !S.booted || S.view !== 'home' || S.compact || S.voice.running || S.voice.state === 'executing' || S.userTouched || S.demoSkipped;
     setTimeout(() => {
-      if (S.userTouched || S.demoSkipped || !S.booted || S.view !== 'home') { S.demoSkipped = true; return; }
+      if (skipNow()) { S.demoSkipped = true; return; }
       submitTask('打开计算器，计算 12 + 34，告诉我结果', { auto: true });
     }, Math.round(650 / speed));
     setTimeout(() => {
-      if (S.userTouched || S.demoSkipped || !S.booted || S.view !== 'home') return;
+      if (skipNow()) return;
       if (!findActiveCard() && !S.queue.length) return;
       submitTask('打开电赛小组的聊天框', { auto: true });
     }, Math.round(2250 / speed));
@@ -2565,6 +3508,33 @@
     els.btnSettings.addEventListener('click', () => { if (S.view === 'home') openSettings(); else closeSettings(); });
     els.btnMinimize.addEventListener('click', winMinimize);
     els.btnClose.addEventListener('click', winHide);
+    if (els.btnCompact) els.btnCompact.addEventListener('click', () => { S.userTouched = true; setCompact(true); });
+    if (els.btnExpand) els.btnExpand.addEventListener('click', () => { S.userTouched = true; setCompact(false); });
+
+    // Compact voice mini window
+    if (els.btnVoiceCompact) els.btnVoiceCompact.addEventListener('click', () => { S.userTouched = true; setCompact(true); });
+    if (els.cBtnExpand) els.cBtnExpand.addEventListener('click', () => { S.userTouched = true; setCompact(false); });
+    if (els.cBtnVoice) els.cBtnVoice.addEventListener('click', () => { S.userTouched = true; startVoice('compact'); });
+    if (els.cScroll) {
+      els.cScroll.addEventListener('click', (e) => {
+        const target = e.target && e.target.closest ? e.target.closest('[data-caction]') : null;
+        if (!target) return;
+        const action = target.getAttribute('data-caction');
+        const vid = target.getAttribute('data-vid');
+        const card = S.voice.tasks.find((c) => c.id === vid);
+        if (action === 'copy-voice' && card) {
+          copyVoiceAnswer(card);
+        } else if (action === 'toggle-voice-answer' && card) {
+          card.answerOpen = !card.answerOpen;
+          S.compactForceScroll = true;
+          renderCompact();
+        }
+      });
+    }
+    window.addEventListener('resize', () => {
+      if (S.resizeTimer) clearTimeout(S.resizeTimer);
+      S.resizeTimer = setTimeout(() => { S.resizeTimer = null; handleViewportResize(); }, 140);
+    });
 
     // Composer
     els.btnSubmit.addEventListener('click', () => { S.userTouched = true; submitTask(els.input.value); });
@@ -2733,7 +3703,11 @@
       'keepAppsToggle', 'keepAppsDesc', 'maxStepsRange', 'maxStepsVal', 'btnStepsMinus', 'btnStepsPlus', 'btnVoiceSettings',
       'voiceSettingsLabel', 'voiceStatus', 'dataDirText', 'btnOpenData', 'btnQuit', 'quitLabel', 'btnResetDefaults', 'dirtyHint',
       'btnSave', 'saveLabel', 'aboutVersion',
-      'settingsTitle', 'composer', 'viewSettings', 'viewHome', 'btnBack'];
+      'settingsTitle', 'composer', 'viewSettings', 'viewHome', 'btnBack',
+      // v2.1 — compact voice mini window + full-window voice strip
+      'viewCompact', 'compactView', 'btnCompact', 'btnExpand', 'cOrb', 'cLangPill', 'cLangBadge', 'cStatus', 'cStatusText',
+      'cScroll', 'cInner', 'cBtnVoice', 'cVoiceIco', 'cVoiceLabel', 'cHint', 'cBtnExpand',
+      'voiceStrip', 'vsOrb', 'vsLang', 'vsQueue', 'vsStatus', 'vsStatusText', 'vsText', 'vsAnswer', 'btnVoiceCompact'];
     els = {};
     ids.forEach((id) => { els[id] = el(id); });
     els.input = els.taskInput;
@@ -2749,6 +3723,12 @@
       els.viewSettings.inert = true;
       els.viewSettings.setAttribute('aria-hidden', 'true');
     }
+    if (els.viewCompact) {
+      els.viewCompact.inert = true;
+      els.viewCompact.setAttribute('aria-hidden', 'true');
+    }
+    if (els.app) { els.app.dataset.compact = 'false'; els.app.dataset.voice = 'off'; }
+    if (els.voiceStrip) els.voiceStrip.hidden = true;
     if (els.btnSettings) els.btnSettings.setAttribute('aria-expanded', 'false');
     // Restore draft (never the API key — that is never stored).
     const draft = loadDraft();
@@ -2762,7 +3742,7 @@
 
   /* ── Debug / test hooks (mock preview only; harmless in real mode) ─────── */
   window.__luozi = {
-    version: '0.2.0',
+    version: '0.2.1',
     get mode() { return S.mode; },
     getState: function () {
       return {
@@ -2790,9 +3770,34 @@
         submitting: S.submitting,
         saving: S.saving,
         cover: els.cover && !els.cover.hidden ? S.coverKind : null,
+        compact: S.compact,
+        compactPending: S.compactPending,
+        compactAuto: S.compactAuto,
+        voice: {
+          running: S.voice.running,
+          state: S.voice.state,
+          language: S.voice.language,
+          message: S.voice.message,
+          partial: S.voice.partial,
+          speechActive: S.voice.speechActive,
+          lastFinal: S.voice.lastFinal,
+          lastFinalQueued: S.voice.lastFinalQueued,
+          lastFinalExecuting: S.voice.lastFinalExecuting,
+          queued: S.voice.queued.map((q) => ({ task: q.task, position: q.position })),
+          finals: S.voice.finals.map((f) => f.text),
+          tasks: S.voice.tasks.map((c) => ({
+            id: c.id, task: c.task, state: c.state, steps: c.steps.length,
+            stepSummaries: c.steps.map((s) => s.summary),
+            answer: c.answer, error: c.error, needUser: c.needUser, elapsed: c.elapsed,
+            stepsCount: c.stepsCount, answerOpen: c.answerOpen
+          })),
+          lastAnswer: S.voice.lastAnswer
+        },
         toasts: els.toasts ? Array.from(els.toasts.children).map((n) => n.textContent) : []
       };
     },
+    setCompact: function (flag) { S.userTouched = true; return setCompact(flag); },
+    openVoice: function (origin) { return startVoice(origin || 'compact'); },
     submit: function (text) { S.userTouched = true; return submitTask(text); },
     fill: fillInput,
     openSettings: openSettings,

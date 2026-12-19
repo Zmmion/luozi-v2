@@ -1,24 +1,26 @@
-# 下载与安装 · 落子 Luozi v2 v0.2.0
+# 下载与安装 · 落子 Luozi v2 v0.2.1
 
-- **版本**：0.2.0 ｜ **发布日期**：2026-12-19 ｜ **平台**：Windows 10 / 11 x64
-- **发行页**：<https://github.com/Zmmion/luozi-v2/releases/tag/v0.2.0>
+- **版本**：0.2.1 ｜ **发布日期**：2026-12-19 ｜ **平台**：Windows 10 / 11 x64
+- **发行页**：<https://github.com/Zmmion/luozi-v2/releases/tag/v0.2.1>
 - **仓库**：<https://github.com/Zmmion/luozi-v2>
+- **升级**：v0.2.0 可直接安装 v0.2.1 覆盖升级，用户数据保留；旧 v0.2.0 Release 保留可回退。
+- **v0.2.1 新增**：标题栏「缩小」→ 约 440×360 语音小窗，显示「语音输入 · 中文（自动识别）」与实时/最终转写、答案；详见 [RELEASE_NOTES.md](RELEASE_NOTES.md)。
 - **发行说明**：[RELEASE_NOTES.md](RELEASE_NOTES.md) ｜ **安装/使用/卸载/数据说明**：[README.txt](README.txt)（= `assets/v2/APP-README.txt`）
 
 ## 一、下载哪些文件
 
 | 文件 | 大小（约） | 用途 |
 |---|---|---|
-| `LuoziV2-Setup-0.2.0.exe` | 以发行页为准 | **安装版**（推荐）：当前用户安装，无需管理员；带开始菜单/可选桌面快捷方式与卸载器 |
-| `LuoziV2-0.2.0-win64-portable.zip` | 以发行页为准 | **便携版**：解压到任意目录即可运行，不写安装记录/开始菜单 |
+| `LuoziV2-Setup-0.2.1.exe` | 以发行页为准 | **安装版**（推荐）：当前用户安装，无需管理员；带开始菜单/可选桌面快捷方式与卸载器 |
+| `LuoziV2-0.2.1-win64-portable.zip` | 以发行页为准 | **便携版**：解压到任意目录即可运行，不写安装记录/开始菜单 |
 | `SHA256SUMS.txt` | < 1 KB | 安装器、便携 zip 与文档的 SHA-256 校验值 |
 | `RELEASE_NOTES.md` | — | 本版本更新内容、验证记录与已知限制 |
 | `DOWNLOAD.md` | — | 本文件：下载、安装、数据路径、校验、卸载 |
 | `README.txt` | — | 安装/使用/设置/排障/数据保留/已知限制 |
 | `LICENSE` | — | MIT License |
 
-> 只需要一个文件即可开始：普通用户下载 **`LuoziV2-Setup-0.2.0.exe`**；不想安装就下载
-> **`LuoziV2-0.2.0-win64-portable.zip`**。建议同时下载 `SHA256SUMS.txt` 做校验。
+> 只需要一个文件即可开始：普通用户下载 **`LuoziV2-Setup-0.2.1.exe`**；不想安装就下载
+> **`LuoziV2-0.2.1-win64-portable.zip`**。建议同时下载 `SHA256SUMS.txt` 做校验。
 >
 > 发行包**未做代码签名**，Windows SmartScreen 可能提示「Windows 已保护你的电脑」。请先按下面
 > 第五节核对 SHA-256，确认一致后选择「更多信息 → 仍要运行」。不要从未知来源/网盘转载下载。
@@ -36,9 +38,9 @@
 - **权限**：普通用户即可安装/运行；不需要管理员权限；不安装 Windows 服务。
 - **运行时**：安装版/便携版已自带 Python 运行时与依赖，**无需**安装 Python/pip。
 
-## 三、安装版（LuoziV2-Setup-0.2.0.exe）
+## 三、安装版（LuoziV2-Setup-0.2.1.exe）
 
-1. 下载 `LuoziV2-Setup-0.2.0.exe`（及可选的 `SHA256SUMS.txt`），先按第五节校验。
+1. 下载 `LuoziV2-Setup-0.2.1.exe`（及可选的 `SHA256SUMS.txt`），先按第五节校验。
 2. 双击安装程序。向导为中文应用名 + 英文向导界面（Inno Setup 默认语言）。会先显示 MIT 许可，
    同意后继续。
 3. 选择安装目录：默认 `%LOCALAPPDATA%\Programs\LuoziV2`（可为当前用户免管理员写入；建议纯英文路径）。
@@ -50,7 +52,7 @@
 静默安装（脚本/批量部署）：
 
 ```powershell
-LuoziV2-Setup-0.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\Apps\LuoziV2"
+LuoziV2-Setup-0.2.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\Apps\LuoziV2"
 ```
 
 静默安装不会自动启动应用。覆盖安装前请先从托盘菜单「退出」v2。
@@ -58,7 +60,7 @@ LuoziV2-Setup-0.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="D:\Apps\L
 > **与旧版并存**：v2 使用新的 AppId、安装目录、开始菜单组与数据目录；不会覆盖/升级/卸载旧的
 > 「落子 Luozi 0.6.x」，也不会修改旧版数据。旧版保持原样，可继续使用。
 
-## 四、便携版（LuoziV2-0.2.0-win64-portable.zip）
+## 四、便携版（LuoziV2-0.2.1-win64-portable.zip）
 
 1. 下载 zip 并校验（第五节）。
 2. 解压到任意可写目录（例如 `D:\Apps\LuoziV2`）；zip 根目录为 `LuoziV2\`，其中是
@@ -77,7 +79,7 @@ PowerShell：
 
 ```powershell
 # 1) 计算某个文件的 SHA-256（小写）
-(Get-FileHash -Algorithm SHA256 -LiteralPath .\LuoziV2-Setup-0.2.0.exe).Hash.ToLower()
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\LuoziV2-Setup-0.2.1.exe).Hash.ToLower()
 
 # 2) 与 SHA256SUMS.txt 中对应行比对
 Select-String -LiteralPath .\SHA256SUMS.txt -Pattern 'LuoziV2-Setup-0\.2\.0\.exe'
@@ -93,7 +95,7 @@ Get-Content -LiteralPath .\SHA256SUMS.txt -Encoding UTF8 | Where-Object { $_.Tri
 其他方式：
 
 ```bat
-certutil -hashfile LuoziV2-Setup-0.2.0.exe SHA256
+certutil -hashfile LuoziV2-Setup-0.2.1.exe SHA256
 ```
 
 ```bash

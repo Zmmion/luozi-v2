@@ -1,4 +1,23 @@
-# 落子 Luozi v2 · v0.2.0 发行说明
+# 落子 Luozi v2 · v0.2.1 发行说明
+
+- **版本**：0.2.1（2026-12-19）｜**平台**：Windows 10 / 11 x64｜**许可**：MIT
+- **下载**：<https://github.com/Zmmion/luozi-v2/releases/tag/v0.2.1>（`LuoziV2-Setup-0.2.1.exe` 安装版 / `LuoziV2-0.2.1-win64-portable.zip` 便携版 / `SHA256SUMS.txt`）
+
+## 这一版新增：可缩小「语音小窗」+ 语音输入文字/语言显示
+
+- **缩小按钮**：标题栏新增「缩小」按钮；点击后窗口从 440×700 收为约 **440×360** 的紧凑语音小窗（实际内容区约 425×323），可随时点「展开」恢复大窗；最小化、关闭到托盘、拖拽不变。
+- **语音输入看得见**：紧凑小窗顶部显示语言徽标 **「语音输入 · 中文（自动识别）」**，大号实时转写区显示说话中的文字（partial）/ 定格最终转写（final），并显示「正在连接 / 正在听 / 正在执行 / 排队 N / 已停止 / 出错」状态与最近一条语音任务答案；空闲时保留上次输入/答案，完全没语音时显示引导。
+- **全尺寸也显示**：普通主界面在 hero/输入卡之间新增克制的语音输入条（仅语音运行中或有过语音记录时出现），不缩小也能看到识别文字、状态与最近答案。
+- **实现方式**：语音前厅仍在独立控制台窗口运行（Qwen Realtime 只做听写，按 Ctrl+C 停止）；新增 `--ui-events <jsonl>` 结构化事件旁路（`voice_state / voice_speech_started / voice_partial / voice_final / voice_queued / voice_task_start / voice_step / voice_answer / voice_exit`），桌面小窗通过 `poll_events` 轮询显示。**不改变**终端输出、任务队列、保留应用、键盘/鼠标/浏览器/微信等工具逻辑；不新增结果验证层。
+- **兼容**：设置、`%APPDATA%\LuoziV2`、`%LOCALAPPDATA%\LuoziV2`、旧版 v0.6.x 均不变；从 0.2.0 升级直接安装即可（用户数据保留）。旧 `v0.2.0` Release 保留。
+- **限制（诚实）**：语音前厅仍不朗读回答；真人麦克风/噪声/回声未在本版重测（事件链路用离线 WAV + fake realtime + 真实语音脚本测试验证）；语音语言显示为「中文（自动识别）」（ASR 由 Qwen 自动识别，未做语言选择）；紧凑小窗的拖拽/不同 DPI 以真机测试为准；其余限制同 v0.2.0。
+- **修复（发布前真机发现）**：① pywebview 的 JS API 注入会递归遍历公共属性；`AppApi.window` 曾把 Window/WebView2 原生对象一起暴露，导致打包版冷启动桥接变慢（>9s 超时）。已把窗口引用改为私有 `_window`；修复后打包版启动数秒内即连接（实测启动 7s 截图已在线），缩小/展开/语音事件正常。② 启动时跳过旧的 `voice_ui.jsonl`，不重放上次语音会话；只有点击「语音」开启新会话时才重置并显示。
+- **验证**：离线全量 `424 tests OK（25 skipped，2026-12-19 复跑）`，含新增 `tests/test_voice_ui_events.py`（事件旁路/队列/失败退出）与 app 测试（紧凑 resize/语音事件泵/--ui-events 启动/旧日志不重放）；UI 自检 126 + 桥接 127 + v2.1 紧凑/语音 112 全过（0 console error/warning、0 外部请求）；PyInstaller + Inno Setup 构建、打包自检 28 项（frozen=true）；已安装 exe 自检 28 项全过（0.2.1 覆盖安装 0.2.0，旧 v1 安装 SHA 未变）；真机：缩小→约 440×360、语言徽标/实时转写/答案显示、展开恢复 440×700（截图见 `docs/app-preview/20-*.png` 与真机截图 `_work/installed_021_final_compact.png`、`_work/pkg021b_compact_answer.png`，后者不入库）。
+- **真机说明**：真实语音事件由语音进程 `--ui-events` 写入 JSONL，桌面端 `poll_events` 轮询显示；本次用「离线 WAV + fake realtime + 真实 CLI 事件文件」验证事件链，并在真实打包 app 中用写入同一事件文件验证了小窗实时显示（未用真人麦克风重新说话）。
+
+---
+
+# 落子 Luozi v2 · v0.2.0 发行说明（历史）
 
 - **版本**：0.2.0（桌面应用版本号；与旧版落子 Luozi 0.6.x 是不同架构/不同产品线）
 - **发布日期**：2026-12-19

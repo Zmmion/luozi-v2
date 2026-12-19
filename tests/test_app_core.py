@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from luozi_v2.app import AppApi, EventBus, SettingsStore, TaskRunner, default_settings
 
@@ -210,7 +212,7 @@ class AppApiTests(unittest.TestCase):
     def test_bootstrap_and_poll_and_settings(self):
         boot = self.api.bootstrap()
         self.assertTrue(boot["ok"])
-        self.assertEqual(boot["version"], "0.2.0")
+        self.assertEqual(boot["version"], "0.2.1")
         self.assertIn("settings", boot)
         self.assertIn("has_api_key", boot)
         self.assertFalse(boot["has_api_key"])
@@ -250,6 +252,118 @@ class AppApiTests(unittest.TestCase):
         self.assertTrue(self.runner.history())
         self.api.clear_history()
         self.assertEqual(self.runner.history(), [])
+
+    def test_compact_mode_resizes_window_and_bootstrap_voice(self):
+        class FakeWindow:
+            def __init__(self):
+                self.calls = []
+
+            def resize(self, width, height):
+                self.calls.append((width, height))
+
+        fw = FakeWindow()
+        api = AppApi(self.store, self.runner, window=fw, voice_event_path=Path(self._td.name) / "voice_ui.jsonl")
+        boot = api.bootstrap()
+        self.assertFalse(boot["compact"])
+        self.assertIn("中文", boot["voice"]["language"])
+        self.assertFalse(boot["voice"]["running"])
+        self.assertEqual(boot["voice"]["state"], "idle")
+
+        r = api.set_compact(True)
+        self.assertTrue(r["ok"])
+        self.assertTrue(r["compact"])
+        self.assertEqual((r["width"], r["height"]), (440, 360))
+        self.assertEqual(fw.calls[-1], (440, 360))
+        self.assertTrue(api.bootstrap()["compact"])
+
+        r = api.set_compact(False)
+        self.assertTrue(r["ok"])
+        self.assertFalse(r["compact"])
+        self.assertEqual(fw.calls[-1], (440, 700))
+        # string values coming from a JS layer are accepted too
+        r = api.set_compact("true")
+        self.assertTrue(r["compact"])
+        self.assertEqual(fw.calls[-1], (440, 360))
+
+    def test_voice_event_file_is_tailed_once_and_mapped_to_bus(self):
+        path = Path(self._td.name) / "voice_ui.jsonl"
+        api = AppApi(self.store, self.runner, voice_event_path=path)
+        lines = [
+            {"type": "voice_state", "running": True, "state": "connecting", "language": "中文（自动识别）"},
+            {"type": "voice_state", "running": True, "state": "listening", "language": "中文（自动识别）"},
+            {"type": "voice_partial", "text": "打开计算"},
+            {"type": "voice_final", "text": "打开计算器", "executing": False, "queued": False},
+            {"type": "voice_task_start", "task": "打开计算器"},
+            {"type": "voice_answer", "task": "打开计算器", "success": True, "answer": "46", "steps": 2, "elapsed_s": 1.2},
+        ]
+        # last line is intentionally split: app must only consume complete lines
+        raw = "\n".join(json.dumps(x, ensure_ascii=False) for x in lines) + "\n" + '{"type":"voice_partial","text":"半'
+        path.write_text(raw, encoding="utf-8")
+        got = api.poll_events(0)
+        types = [e["type"] for e in got["events"]]
+        self.assertEqual(types, ["voice_state", "voice_state", "voice_partial", "voice_final", "voice_task_start", "voice_answer"])
+        self.assertEqual(got["next"], got["events"][-1]["id"])
+        # nothing new on the next poll
+        again = api.poll_events(got["next"])
+        self.assertEqual(again["events"], [])
+        # complete the trailing line; only the single new event is delivered
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write('句"}\n')
+        got2 = api.poll_events(again["next"])
+        self.assertEqual([e["type"] for e in got2["events"]], ["voice_partial"])
+        self.assertEqual(got2["events"][0]["text"], "半句")
+
+    def test_voice_start_command_uses_ui_events_and_exit_is_reported(self):
+        path = Path(self._td.name) / "voice_ui.jsonl"
+        api = AppApi(self.store, self.runner, voice_event_path=path)
+        fake_proc = mock.Mock()
+        fake_proc.poll.return_value = None
+        with mock.patch("luozi_v2.app.subprocess.Popen", return_value=fake_proc) as popen:
+            r = api.voice_start()
+            self.assertTrue(r["ok"])
+            self.assertFalse(r["already_running"])
+            self.assertTrue(r["running"])
+            self.assertIn("中文", r["language"])
+            cmd = popen.call_args[0][0]
+            self.assertIn("--ui-events", cmd)
+            self.assertEqual(cmd[cmd.index("--ui-events") + 1], str(path))
+            boot = api.bootstrap()
+            self.assertTrue(boot["voice"]["running"])
+            self.assertEqual(boot["voice"]["state"], "connecting")
+            r2 = api.voice_start()
+            self.assertTrue(r2["already_running"])
+            self.assertEqual(popen.call_count, 1)
+        # the voice process exits without writing events: app still emits exit
+        fake_proc.poll.return_value = 0
+        evs = api.poll_events(0)["events"]
+        types = [e["type"] for e in evs]
+        self.assertIn("voice_exit", types)
+        self.assertEqual(types[-1], "voice_state")
+        self.assertFalse(evs[-1]["running"])
+        self.assertEqual(evs[-1]["state"], "exited")
+        self.assertFalse(api.bootstrap()["voice"]["running"])
+
+    def test_stale_voice_log_is_not_replayed_on_startup(self):
+        path = Path(self._td.name) / "voice_ui.jsonl"
+        path.write_text(
+            json.dumps({"type": "voice_state", "running": True, "state": "listening"}) + "\n"
+            + json.dumps({"type": "voice_final", "text": "旧会话的话"}) + "\n",
+            encoding="utf-8",
+        )
+        api = AppApi(self.store, self.runner, voice_event_path=path)
+        boot = api.bootstrap()
+        self.assertFalse(boot["voice"]["running"])
+        self.assertEqual(boot["voice"]["state"], "idle")
+        self.assertEqual([e for e in api.poll_events(0)["events"] if e["type"].startswith("voice_")], [])
+        # starting a new voice session resets the log and starts delivering events
+        fake_proc = mock.Mock()
+        fake_proc.poll.return_value = None
+        with mock.patch("luozi_v2.app.subprocess.Popen", return_value=fake_proc):
+            r = api.voice_start()
+            self.assertTrue(r["ok"])
+            path.write_text(json.dumps({"type": "voice_partial", "text": "新会话"}) + "\n", encoding="utf-8")
+            evs = api.poll_events(0)["events"]
+            self.assertTrue(any(e["type"] == "voice_partial" and e.get("text") == "新会话" for e in evs))
 
 
 if __name__ == "__main__":

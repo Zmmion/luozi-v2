@@ -40,6 +40,12 @@ APP_NAME = "落子 Luozi v2"
 APP_TITLE = "落子 Luozi v2"
 WINDOW_WIDTH = 440
 WINDOW_HEIGHT = 700
+# Compact "voice mini window" size (logical px; the WebView2 client area is a
+# little smaller after window chrome, same as the full 440x700 window).
+COMPACT_WIDTH = 440
+COMPACT_HEIGHT = 360
+VOICE_UI_LANGUAGE = "中文（自动识别）"
+VOICE_EVENT_FILENAME = "voice_ui.jsonl"
 DEFAULT_MODEL = "qwen3.8-flash"
 ALLOWED_MODELS = ["qwen3.8-flash", "qwen3.8-max", "qwen4-max"]
 DEFAULT_BASE_URL = "https://maas.qianwenaiapi.com/compatible-mode/v1"
@@ -499,16 +505,41 @@ class TaskRunner:
 
 
 class AppApi:
-    def __init__(self, store: SettingsStore, runner: TaskRunner, *, window: Any = None) -> None:
+    def __init__(
+        self,
+        store: SettingsStore,
+        runner: TaskRunner,
+        *,
+        window: Any = None,
+        voice_event_path: str | Path | None = None,
+    ) -> None:
         self.store = store
         self.runner = runner
-        self.window = window
+        # Keep this private: pywebview's js_api introspection walks every public
+        # attribute (and would recurse into Window.native / WebView2 COM objects,
+        # throwing cross-thread errors and delaying API injection).
+        self._window = window
         self._voice_proc: subprocess.Popen[Any] | None = None
+        self._voice_event_path = Path(voice_event_path) if voice_event_path is not None else local_dir() / VOICE_EVENT_FILENAME
+        self._voice_offset = 0
+        self._voice_state = "idle"
+        self._voice_exit_emitted = False
+        self._voice_lock = threading.RLock()
+        self._compact = False
         self._quitting = False
+        # Do not replay a previous run's voice session at startup: skip any
+        # existing log; voice_start() resets/truncates it for a new session.
+        try:
+            if self._voice_event_path.is_file():
+                self._voice_offset = self._voice_event_path.stat().st_size
+        except Exception:
+            pass
 
     # ---- bootstrap / events
     def bootstrap(self, *_args: Any) -> dict[str, Any]:
+        self._pump_voice_events()
         s = self.store.get()
+        voice_running = self._voice_running()
         return {
             "ok": True,
             "version": app_version(),
@@ -520,9 +551,16 @@ class AppApi:
             "history": self.runner.history(5),
             "paths": {"data": str(data_dir()), "logs": str(logs_dir()), "traces": str(traces_dir()), "sandbox": str(sandbox_dir())},
             "frozen": bool(getattr(sys, "frozen", False)),
+            "compact": bool(self._compact),
+            "voice": {
+                "running": voice_running,
+                "state": self._voice_state if voice_running else "idle",
+                "language": VOICE_UI_LANGUAGE,
+            },
         }
 
     def poll_events(self, after: int = 0) -> dict[str, Any]:
+        self._pump_voice_events()
         events = self.runner.bus.after(int(after or 0))
         nxt = events[-1]["id"] if events else int(after or 0)
         return {"ok": True, "events": events, "next": nxt, "status": self.runner.status()}
@@ -565,54 +603,158 @@ class AppApi:
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "message": f"连接失败：{type(exc).__name__}: {exc}", "latency_ms": round((time.perf_counter() - t0) * 1000, 1)}
 
-    # ---- voice launcher
+    # ---- voice launcher + realtime voice events for the mini window
+    def _voice_running(self) -> bool:
+        return self._voice_proc is not None and self._voice_proc.poll() is None
+
+    def _reset_voice_ui_log(self) -> None:
+        try:
+            self._voice_event_path.parent.mkdir(parents=True, exist_ok=True)
+            self._voice_event_path.write_text("", encoding="utf-8")
+        except Exception:
+            pass
+        self._voice_offset = 0
+        self._voice_exit_emitted = False
+
+    def _pump_voice_events(self) -> None:
+        """Tail the voice process JSONL event file into the app event bus.
+
+        The voice front desk still runs in its own console process, but emits
+        structured voice_state / voice_partial / voice_final / voice_task_start
+        / voice_step / voice_queued / voice_answer / voice_exit lines via
+        ``--ui-events``.  The desktop window turns those into the visible voice
+        transcript (full window voice strip and compact mini window).
+        """
+        with self._voice_lock:
+            path = self._voice_event_path
+            try:
+                if path.is_file():
+                    size = path.stat().st_size
+                    if size < self._voice_offset:
+                        self._voice_offset = 0
+                    if size > self._voice_offset:
+                        with open(path, "rb") as fh:
+                            fh.seek(self._voice_offset)
+                            data = fh.read()
+                        last_nl = data.rfind(b"\n")
+                        if last_nl >= 0:
+                            chunk = data[: last_nl + 1]
+                            self._voice_offset += last_nl + 1
+                            for raw in chunk.splitlines():
+                                raw = raw.strip()
+                                if not raw:
+                                    continue
+                                try:
+                                    ev = json.loads(raw.decode("utf-8", "replace"))
+                                except Exception:
+                                    continue
+                                if not isinstance(ev, dict):
+                                    continue
+                                etype = str(ev.pop("type", "") or "")
+                                if not etype.startswith("voice_"):
+                                    continue
+                                ev.pop("ts", None)
+                                state = str(ev.get("state") or "")
+                                if etype == "voice_state" and state:
+                                    self._voice_state = state
+                                if etype == "voice_exit":
+                                    self._voice_exit_emitted = True
+                                    self._voice_state = "exited"
+                                self.runner.bus.emit(etype, **ev)
+            except Exception as exc:  # noqa: BLE001
+                log(f"voice event pump failed: {type(exc).__name__}: {exc}")
+            proc = self._voice_proc
+            if proc is not None and proc.poll() is not None:
+                code = proc.returncode
+                self._voice_proc = None
+                self._voice_state = "exited"
+                if not self._voice_exit_emitted:
+                    self._voice_exit_emitted = True
+                    self.runner.bus.emit("voice_exit", running=False, code=code)
+                    self.runner.bus.emit(
+                        "voice_state", running=False, state="exited", language=VOICE_UI_LANGUAGE,
+                        message="语音前厅已停止", exit_code=code,
+                    )
+
     def voice_start(self, *_args: Any) -> dict[str, Any]:
         try:
-            if self._voice_proc is not None and self._voice_proc.poll() is None:
-                return {"ok": True, "already_running": True, "message": "语音前厅已在运行（独立窗口）"}
-            s = self.store.get()
-            env = os.environ.copy()
-            env["PYTHONIOENCODING"] = "utf-8"
-            env["PYTHONUTF8"] = "1"
-            env["LUOZI_V2_BASE_URL"] = s.get("base_url") or os.environ.get("LUOZI_V2_BASE_URL", "")
-            env["LUOZI_V2_SANDBOX"] = str(sandbox_dir())
-            env["LUOZI_V2_BROWSER_PROFILE"] = str(browser_profile_dir())
-            root = app_root()
-            if getattr(sys, "frozen", False):
-                cmd = [sys.executable, "--voice", "--model", s["model"], "--trace-dir", str(traces_dir())]
-                cwd = str(Path(sys.executable).resolve().parent)
-            else:
-                cmd = [sys.executable, "-m", "luozi_v2.voice", "--model", s["model"], "--trace-dir", str(traces_dir())]
-                cwd = str(root)
-            flags = 0
-            if os.name == "nt":
-                flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
-            self._voice_proc = subprocess.Popen(cmd, cwd=cwd, env=env, creationflags=flags)
-            return {"ok": True, "already_running": False, "message": "语音前厅已启动（独立窗口）；按 Ctrl+C 停止"}
+            with self._voice_lock:
+                if self._voice_running():
+                    return {
+                        "ok": True, "already_running": True, "running": True, "language": VOICE_UI_LANGUAGE,
+                        "message": "语音前厅已在运行（独立窗口）",
+                    }
+                s = self.store.get()
+                env = os.environ.copy()
+                env["PYTHONIOENCODING"] = "utf-8"
+                env["PYTHONUTF8"] = "1"
+                env["LUOZI_V2_BASE_URL"] = s.get("base_url") or os.environ.get("LUOZI_V2_BASE_URL", "")
+                env["LUOZI_V2_SANDBOX"] = str(sandbox_dir())
+                env["LUOZI_V2_BROWSER_PROFILE"] = str(browser_profile_dir())
+                root = app_root()
+                self._reset_voice_ui_log()
+                ui_args = ["--ui-events", str(self._voice_event_path)]
+                if getattr(sys, "frozen", False):
+                    cmd = [sys.executable, "--voice", "--model", s["model"], "--trace-dir", str(traces_dir()), *ui_args]
+                    cwd = str(Path(sys.executable).resolve().parent)
+                else:
+                    cmd = [sys.executable, "-m", "luozi_v2.voice", "--model", s["model"], "--trace-dir", str(traces_dir()), *ui_args]
+                    cwd = str(root)
+                flags = 0
+                if os.name == "nt":
+                    flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+                self._voice_proc = subprocess.Popen(cmd, cwd=cwd, env=env, creationflags=flags)
+                self._voice_state = "connecting"
+            self.runner.bus.emit(
+                "voice_state", running=True, state="connecting", language=VOICE_UI_LANGUAGE,
+                message="正在启动语音前厅…",
+            )
+            return {
+                "ok": True, "already_running": False, "running": True, "language": VOICE_UI_LANGUAGE,
+                "message": "语音前厅已启动（独立窗口）；按 Ctrl+C 停止",
+            }
         except Exception as exc:  # noqa: BLE001
-            return {"ok": False, "message": f"启动语音前厅失败：{type(exc).__name__}: {exc}"}
+            self._voice_state = "idle"
+            msg = f"启动语音前厅失败：{type(exc).__name__}: {exc}"
+            self.runner.bus.emit("voice_state", running=False, state="error", language=VOICE_UI_LANGUAGE, message=msg)
+            return {"ok": False, "running": False, "language": VOICE_UI_LANGUAGE, "message": msg}
+
+    # ---- compact mini window (voice-first)
+    def set_compact(self, compact: bool = True, *_args: Any) -> dict[str, Any]:
+        if isinstance(compact, str):
+            flag = compact.strip().lower() in ("1", "true", "yes", "on")
+        else:
+            flag = bool(compact)
+        width, height = (COMPACT_WIDTH, COMPACT_HEIGHT) if flag else (WINDOW_WIDTH, WINDOW_HEIGHT)
+        try:
+            if self._window is not None:
+                self._window.resize(int(width), int(height))
+            self._compact = flag
+            return {"ok": True, "compact": flag, "width": int(width), "height": int(height)}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc), "compact": bool(self._compact)}
 
     # ---- window controls
     def minimize(self, *_args: Any) -> dict[str, Any]:
         try:
-            if self.window is not None:
-                self.window.minimize()
+            if self._window is not None:
+                self._window.minimize()
             return {"ok": True}
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": str(exc)}
 
     def hide_window(self, *_args: Any) -> dict[str, Any]:
         try:
-            if self.window is not None:
-                self.window.hide()
+            if self._window is not None:
+                self._window.hide()
             return {"ok": True}
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": str(exc)}
 
     def show_window(self, *_args: Any) -> dict[str, Any]:
         try:
-            if self.window is not None:
-                self.window.show()
+            if self._window is not None:
+                self._window.show()
             return {"ok": True}
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": str(exc)}
@@ -631,8 +773,8 @@ class AppApi:
             if self._voice_proc is not None and self._voice_proc.poll() is None:
                 # Do not kill a voice task; only the window is closing.  User can Ctrl+C it.
                 pass
-            if self.window is not None:
-                self.window.destroy()
+            if self._window is not None:
+                self._window.destroy()
             return {"ok": True}
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "error": str(exc)}
@@ -666,8 +808,8 @@ def _start_tray(api: AppApi, on_show: Callable[[], None], on_quit: Callable[[], 
         def _show(icon: Any, item: Any) -> None:
             try:
                 api.show_window()
-                if api.window is not None:
-                    api.window.restore()
+                if api._window is not None:
+                    api._window.restore()
             except Exception:
                 pass
 
@@ -756,7 +898,7 @@ def run_gui(*, no_tray: bool = False, debug: bool = False) -> int:
         background_color="#070B1A",
         text_select=False,
     )
-    api.window = window
+    api._window = window
 
     def _on_closing() -> bool:
         if api._quitting:

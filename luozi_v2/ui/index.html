@@ -33,6 +33,8 @@
     <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6" /></symbol>
     <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 18l-6-6 6-6" /></symbol>
     <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" /></symbol>
+    <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14 3 21" /></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" /></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
     <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="m8.4 12.2 2.5 2.5 4.7-5.2" /></symbol>
     <symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="m9 9 6 6M15 9l-6 6" /></symbol>
@@ -97,6 +99,12 @@
         </div>
       </div>
       <div class="titlebar__actions">
+        <button class="compact-pill compact-pill--expand" id="btnExpand" type="button" title="展开完整窗口" aria-label="展开完整窗口">
+          <svg class="ico" aria-hidden="true"><use href="#i-expand" /></svg><span>展开</span>
+        </button>
+        <button class="compact-pill compact-pill--shrink" id="btnCompact" type="button" title="缩小为语音小窗" aria-label="缩小为语音小窗">
+          <svg class="ico" aria-hidden="true"><use href="#i-shrink" /></svg><span>缩小</span>
+        </button>
         <button class="icon-btn" id="btnSettings" type="button" title="设置" aria-label="打开设置" aria-haspopup="dialog">
           <svg class="ico"><use href="#i-gear" /></svg>
         </button>
@@ -133,6 +141,23 @@
             <h1 class="hero__title">说一句，<span class="grad-text">落子来做。</span></h1>
             <p class="hero__sub">打开应用、点击输入、搜索浏览 —— 你只管开口。</p>
           </div>
+        </section>
+
+        <!-- Full-window voice strip: only visible while voice is running or has records -->
+        <section class="voice-strip" id="voiceStrip" hidden aria-label="语音输入">
+          <span class="vs__orb" id="vsOrb" data-state="idle" aria-hidden="true"><svg class="ico"><use href="#i-wave" /></svg></span>
+          <div class="vs__main">
+            <div class="vs__top">
+              <span class="vs__lang"><svg class="ico" aria-hidden="true"><use href="#i-wave" /></svg><span>语音输入</span><i>·</i><b id="vsLang">中文（自动识别）</b></span>
+              <span class="vs__queue" id="vsQueue" hidden></span>
+              <span class="vs__status" id="vsStatus" data-state="idle"><i aria-hidden="true"></i><span id="vsStatusText">正在听…</span></span>
+            </div>
+            <div class="vs__text" id="vsText"></div>
+            <div class="vs__answer" id="vsAnswer" hidden></div>
+          </div>
+          <button class="vs__open" id="btnVoiceCompact" type="button" title="打开语音小窗（缩小窗口）" aria-label="打开语音小窗">
+            <svg class="ico" aria-hidden="true"><use href="#i-shrink" /></svg><span>语音小窗</span>
+          </button>
         </section>
 
         <!-- History bar (shown when there is at least one finished task) -->
@@ -224,7 +249,7 @@
             </span>
             <span class="statusbar__spacer"></span>
             <span class="statusbar__mode" id="footerMode" title="Mock 演示模式：不会真实操作电脑" hidden><i aria-hidden="true"></i>演示</span>
-            <span class="statusbar__item statusbar__ver" id="footerVersion">v0.2.0</span>
+            <span class="statusbar__item statusbar__ver" id="footerVersion">v0.2.1</span>
           </footer>
         </div>
       </section>
@@ -385,7 +410,7 @@
             <div class="about-head">
               <span class="about-head__mark" aria-hidden="true"><svg class="ico"><use href="#i-brand" /></svg></span>
               <div class="about-head__text">
-                <h2 id="panelAboutTitle">落子 Luozi <span class="about-head__ver" id="aboutVersion">v0.2.0</span></h2>
+                <h2 id="panelAboutTitle">落子 Luozi <span class="about-head__ver" id="aboutVersion">v0.2.1</span></h2>
                 <p>本机 v2 原型 · 你的电脑，你的操作</p>
               </div>
               <span class="mini-badge mini-badge--soft">本机原型</span>
@@ -424,6 +449,37 @@
             <span class="btn__label" id="saveLabel">保存设置</span>
           </button>
         </footer>
+      </section>
+
+      <!-- ══════════════════ COMPACT VOICE MINI WINDOW ══════════════════ -->
+      <section class="view view--compact" id="viewCompact" aria-label="语音小窗" aria-hidden="true">
+        <div class="cv" id="compactView">
+          <div class="cv__top">
+            <span class="cv__orb" id="cOrb" data-state="idle" aria-hidden="true"><svg class="ico"><use href="#i-wave" /></svg></span>
+            <span class="cv__lang-pill" id="cLangPill" title="语音输入语言：中文（自动识别）">
+              <svg class="ico" aria-hidden="true"><use href="#i-wave" /></svg>
+              <span>语音输入</span><i aria-hidden="true">·</i><b id="cLangBadge">中文（自动识别）</b>
+            </span>
+            <span class="cv__status" id="cStatus" data-state="idle" role="status" aria-live="polite">
+              <i aria-hidden="true"></i><span id="cStatusText">点击语音，说话即可</span>
+            </span>
+          </div>
+
+          <div class="cv__scroll" id="cScroll" tabindex="-1">
+            <div class="cv__inner" id="cInner"></div>
+          </div>
+
+          <div class="cv__actions">
+            <button class="btn btn--mic" id="cBtnVoice" type="button" title="启动语音前厅（独立窗口）；已在运行时会提示" aria-label="启动语音">
+              <span class="btn__ico" id="cVoiceIco"><svg class="ico"><use href="#i-mic" /></svg></span>
+              <span class="btn__label" id="cVoiceLabel">启动语音</span>
+            </button>
+            <span class="cv__hint" id="cHint">点左侧「启动语音」，说话即可</span>
+            <button class="btn btn--ghost btn--sm cv__expand" id="cBtnExpand" type="button" title="展开完整窗口" aria-label="展开完整窗口">
+              <svg class="ico" aria-hidden="true"><use href="#i-expand" /></svg><span>展开</span>
+            </button>
+          </div>
+        </div>
       </section>
     </main>
 

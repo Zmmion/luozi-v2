@@ -1,23 +1,24 @@
-# 落子 Luozi v2 — 桌面小窗 UI
+# 落子 Luozi v2 — 桌面小窗 UI（v2.1）
 
-深色玻璃拟态悬浮小窗（约 440×700，实机 outer 约 425×663 已适配），原生 HTML/CSS/JS，
+深色玻璃拟态悬浮小窗（全尺寸 440×700 / 实机 outer 约 425×663；**v2.1 新增：可缩小为 440×360 的语音小窗**，并显示语音输入语言与实时转写/答案），原生 HTML/CSS/JS，
 **零外部依赖、零 CDN、零网络请求**。内联 SVG 图标 + 本地 `favicon.svg`，无框架、无 npm、无构建步骤。
 
 > 运行文件只有 4 个：`index.html`、`app.css`、`app.js`、`favicon.svg`。
-> `preview/`（截图）与 `_dev/`（自检脚本/日志）是审阅与开发资料；打包时可排除以减小体积。
+> `preview/`（截图）是审阅资料；自检脚本与日志在 `_work/ui_dev/`（**不在** `ui/` 运行目录内）。当前版本 **0.2.1**。
 
 ## 文件
 
 | 文件 | 说明 |
 | --- | --- |
-| `index.html` | 结构 + 内联 SVG 图标 sprite；标题栏、Hero/orb、任务流、队列、composer、chips、状态栏、设置面板、启动页、Mock 覆盖层、Toast |
-| `app.css` | 全部视觉：深色渐变/极光背景 + 颗粒、玻璃卡片、Luozi orb（呼吸/旋转/轨道点）、步骤时间线、答案卡、队列托盘、设置表单、启动/错误页、Toast、自定义滚动条、`prefers-reduced-motion`、425×663 与窄屏/矮屏适配 |
-| `app.js` | 无依赖逻辑：pywebview 桥接/等待/重试、内置 Mock 后端、事件状态机、增量渲染、设置表单校验与保存、语音、窗口控制、Toast/无障碍提示、`window.__luozi` 调试钩子 |
+| `index.html` | 结构 + 内联 SVG 图标 sprite；标题栏（缩小/展开 pill）、Hero/orb、语音条、任务流、队列、composer、chips、状态栏、设置面板、**紧凑语音面板**、启动页、Mock 覆盖层、Toast |
+| `app.css` | 全部视觉：深色渐变/极光背景 + 颗粒、玻璃卡片、Luozi orb（呼吸/旋转/轨道点）、步骤时间线、答案卡、队列托盘、设置表单、启动/错误页、Toast、自定义滚动条、`prefers-reduced-motion`、425×663 与窄屏/矮屏适配；**v2.1**：紧凑语音小窗（440×360）、全尺寸语音条、波形/呼吸/光环动效 |
+| `app.js` | 无依赖逻辑：pywebview 桥接/等待/重试（`bridgeReady` 以 `api.bootstrap` 为函数为准 + NO_API 继续等待）、内置 Mock 后端（含语音脚本流程）、事件状态机（任务 + `voice_*`）、增量渲染、设置表单校验与保存、语音、`set_compact`、窗口控制、Toast/无障碍提示、`window.__luozi` 调试钩子 |
 | `favicon.svg` | 本地图标（浏览器标签页用；窗口 frameless，无标题栏图标依赖） |
-| `preview/` | 最终截图（`01`–`19`，440×700@2x 与 425×663@2x） |
-| `_dev/ui_smoke.py` | Mock 预览全量交互自检 + 截图脚本（Playwright + headless Edge，file://，无桌面操作） |
-| `_dev/bridge_smoke.py` | 真实模式契约自检：本地 HTTP 服务 + 注入 fake `window.pywebview.api`（与 `luozi_v2/app.py` 同契约），验证桥接/延迟注入/失败重试/离线恢复 |
-| `_dev/*_last.txt` | 最近一次自检完整输出 |
+| `preview/` | 最终截图（`01`–`19` 为全尺寸/设置/启动页；`20`–`37` 为 v2.1 紧凑语音小窗 / 全尺寸语音条 / 425×663 实机尺寸） |
+| `_work/ui_dev/ui_smoke.py` | v2.0 全量交互自检 + 截图脚本（Playwright + headless Edge，file://，无桌面操作） |
+| `_work/ui_dev/bridge_smoke.py` | 真实模式契约自检：本地 HTTP 服务 + 注入 fake `window.pywebview.api`（与 `luozi_v2/app.py` 同契约），含延迟注入、失败重试、离线恢复、**真实 compact + voice_* 事件**、**API 早到/方法晚注入（NO_API 竞态）** |
+| `_work/ui_dev/compact_voice_smoke.py` | v2.1 自检 + 截图脚本：紧凑模式全流程（空态/partial/final/排队/答案/长答案/失败/需补充/出错/停止）、缩小/展开、视口自适应、全尺寸语音条、减弱动效 |
+| `_work/ui_dev/*_last.txt` | 最近一次自检完整输出 |
 
 ## 运行模式
 
@@ -127,41 +128,126 @@ UI 通过 `window.pywebview.api` 调用 `luozi_v2/app.py::AppApi`；**没有 pyw
 | `18-realsize-settings-425x663.png` | 425×663 实机窗口尺寸-设置 |
 | `19-boot-error.png` | 启动失败页（可读原因 + 重试连接 + 以演示模式预览） |
 
-截图由 `_dev/ui_smoke.py` / `_dev/bridge_smoke.py` 用 headless Edge（Playwright）生成；**没有启动真实 app、没有操作桌面窗口**（脚本只用 `file://` 与 `127.0.0.1`）。演示内容均为 Mock 数据，非真实任务结果。
+截图由 `_work/ui_dev/ui_smoke.py` / `_work/ui_dev/bridge_smoke.py` / `_work/ui_dev/compact_voice_smoke.py` 用 headless Edge（Playwright）生成；**没有启动真实 app、没有操作桌面窗口**（脚本只用 `file://` 与 `127.0.0.1`）。演示内容均为 Mock 数据，非真实任务结果。
 
 ## 自检
 
 ```powershell
 # 仓库根：D:\APP\deepseek\许愿池\luozi-v2
-& 'D:\APP\deepseek\许愿池\luozi\.venv\Scripts\python.exe' -X utf8 luozi_v2\ui\_dev\ui_smoke.py
-& 'D:\APP\deepseek\许愿池\luozi\.venv\Scripts\python.exe' -X utf8 luozi_v2\ui\_dev\bridge_smoke.py
+& 'D:\APP\deepseek\许愿池\luozi\.venv\Scripts\python.exe' -X utf8 _work\ui_dev\ui_smoke.py
+& 'D:\APP\deepseek\许愿池\luozi\.venv\Scripts\python.exe' -X utf8 _work\ui_dev\bridge_smoke.py
+& 'D:\APP\deepseek\许愿池\luozi\.venv\Scripts\python.exe' -X utf8 _work\ui_dev\compact_voice_smoke.py
 ```
 
-最近结果（最终运行文件版本，见下）：
+最近结果（最终 0.2.1 运行文件版本，见下；日志在 `_work/ui_dev/*_last.txt`）：
 
-- `ui_smoke.py`：**126 passed, 0 failed**（`_dev/ui_smoke_last.txt`）——空闲/空提交/回车、chips、Ctrl+Enter、执行/排队/历史/步骤展开收起/复制/清空+刷新标记/草稿恢复、长短答案折叠、失败/补充、自动演示、减弱动效、语音、最小化/托盘 mock 覆盖层、设置全流程（模型/Key/开关/步数/Base URL/测试成功与失败/保存/校验/恢复默认/清除 Key/语音/数据目录/退出）、425×663 布局。
-- `bridge_smoke.py`：**99 passed, 0 failed**（`_dev/bridge_smoke_last.txt`）——真实模式经 HTTP 提供页面 + fake `window.pywebview.api`：真实模式不发演示、Ctrl+Enter→run_task→步骤→答案、排队、步骤展开、设置读取/测试/保存/清除 Key/语音/数据目录/退出、清空历史、离线断连→重连、**延迟 2.4s 注入桥接仍能启动**、bootstrap 失败自动重试 1 次、连续失败→错误页→重试成功、错误页→演示预览、**HTTP 下无桥接等待约 9.1s 后显示超时错误（不静默 mock）**、`?mock=1` 快速启动。
-- 两套脚本均监听 `pageerror` / `console.error|warning`：**0 控制台错误/警告**；`ui_smoke` 检查到 **0 外部请求**（全部 `file:`）。
-- 说明：真实 pywebview 窗口渲染（WebView2 字体/DPI/圆角/拖拽/托盘）无法由无桌面自检覆盖，需 lead 真机确认；本 UI 已按 `app.py` 的 `http_server=True` 启动方式将等待时间改为 9s 并对 425×663 做了布局实测。
+- `ui_smoke.py`：**126 passed, 0 failed**（v2.0 全量回归）——空闲/空提交/回车、chips、Ctrl+Enter、执行/排队/历史/步骤展开收起/复制/清空+刷新标记/草稿恢复、长短答案折叠、失败/补充、自动演示、减弱动效、语音（旧提示条/失败 toast）、最小化/托盘 mock 覆盖层、设置全流程（模型/Key/开关/步数/Base URL/测试成功与失败/保存/校验/恢复默认/清除 Key/语音/数据目录/退出）、425×663 布局。
+- `bridge_smoke.py`：**127 passed, 0 failed**（真实模式契约，fake pywebview over HTTP）——T1–T7（真实模式不演示、run_task/排队/步骤/设置/语音/清空/离线重连、延迟 2.4s 注入、bootstrap 失败重试、错误页→重试/演示、无桥接约 9.2s 超时、`?mock=1` 快速启动）＋ **T8**：`bootstrap.compact=true`、`voice_start` 含 `running/language`、`voice_partial/final/task_start/step`（**step 无 task**）`/answer` → 紧凑答案卡、`set_compact(false/true)` 往返 + 全尺寸语音条；**T9**：`window.pywebview.api` 先存在但 `bootstrap` 等方法晚 1.8s 注入 → 仍 real 启动成功、不出现假的“接口未就绪”错误页。
+- `compact_voice_smoke.py`：**112 passed, 0 failed**（v2.1）——440×360 自动紧凑、空态引导/语言徽标、语音启动→partial→final→执行中+排队→两条答案、上一句、状态胶囊、复制、最小化 mock 覆盖层、长答案折叠/展开滚动/收起、失败/需补充/语音出错/语音停止、缩小/展开 pill 与 `set_compact` mock、视口 440×700↔440×360 自动切换、`?compact=1`、425×340、全尺寸语音条（隐藏/partial/最近答复/停止/不破版）、425×663 全尺寸+语音条、减弱动效。
+- 三套脚本均监听 `pageerror` / `console.error|warning`：**0 控制台错误/警告**；`ui_smoke` 检查到 **0 外部请求**（全部 `file:`）；`compact_voice_smoke` 同样 0 外部请求。所有脚本只用 headless Edge + `file://` / `127.0.0.1`，不启动真实 app、不操作桌面。
+- 说明：真实 WebView2 窗口渲染/拖拽/托盘由 lead 真机验证；v2.1 已由 lead 真机联调确认：缩小 → CSS 440×360、紧凑面板显示语言徽标与 partial/答案卡、展开恢复 440×700。
+
+## v2.1 增量：缩小为语音小窗 + 语音输入文字 / 语言显示
+
+### 1) 缩小 / 展开
+
+- 标题栏新增醒目的「缩小」pill（`#btnCompact`，`title`/`aria-label` = **缩小为语音小窗**，图标 `#i-shrink`），点击 → `api.set_compact(true)` → 后端 `window.resize(440, 360)`；紧凑标题栏显示「展开」pill（`#btnExpand`，`title`/`aria-label` = **展开完整窗口**）→ `api.set_compact(false)` → `window.resize(440, 700)`。紧凑下仍保留最小化（—）、关闭到托盘（×）与 `.pywebview-drag-region` 拖拽区（标题栏高 42px）；「缩小」/设置齿轮在紧凑下隐藏；全尺寸下「展开」隐藏。
+- 实测尺寸：**紧凑 440×360 CSS**（真实 `resize(440,360)` 后；初始外窗约 425×~340 也走紧凑布局并自适应），**全尺寸 440×700 CSS**（初始外窗约 425×663）。`?compact=1` 可在 440×700 预览紧凑布局；视口高 ≤430 且宽 ≤520 时自动进入紧凑，恢复到较大视口时自动展开（mock 手动点击的紧凑不因视口未变而误展开）；`bootstrap.compact=true` 优先。
+- `set_compact` 失败/超时 → Toast（“缩小失败：…”/“展开失败：…”），保持原布局；请求中 `compactPending` 防重复点击。Mock 的 `set_compact` 同样返回 `{ok, compact, width, height}` 并记录 `compact`；在普通浏览器预览里 `window.resizeTo` 通常被忽略，可用 DevTools 设备模式设 440×360 视口或运行 `compact_voice_smoke.py` 查看（真实 app 由后端 resize）。
+- 紧凑时自动关闭设置面板并隐藏普通主页（Hero/输入框/chips/任务流/底栏/设置）；展开回到主界面并把焦点还给输入框。
+
+### 2) 紧凑语音面板（`#viewCompact`）
+
+- 顶部：发光语音 orb（状态变色：听=靛紫、执行=琥珀、错=玫红、待机=靛蓝）+ **语言徽标 `语音输入 · 中文（自动识别）`**（`#cLangPill` / `#cLangBadge`，来自 `bootstrap.voice.language` / `voice_start.language` / `voice_state.language`，默认“中文（自动识别）”）+ 状态胶囊（`语音待命` / `正在连接…` / `正在听…` / `正在执行…` / `正在执行 · 排队 N` / `正在听 · 排队 N` / `语音出错` / `语音已停止` / `连接中断 · 重试中`）。
+- 大号实时转写区（17px）：`partial` 实时追加（换行/滚动 + 闪烁光标 + 波形）；`final` 定格并显示「已识别 / 已排队 / 执行中 / 未执行」小标；新一句说话时（partial 或 speech_started）下方显示「上一句 · 最近一次 final」；无转写时显示“正在听，请说话…”；完全无语音记录时显示居中空态：发光 orb + **「点击语音，说话即可」** + “识别语言文字会实时出现在这里 · 支持中文自动识别”。
+- 最近一条语音任务卡（`section.cv-ans`）：执行中 → 扫光边 + 执行中 badge + 语音任务 + 步数 + 任务文本 + 最新 step；完成 → 已完成「…」+ 步数·耗时 + 复制按钮（复制原始 Markdown 文本，1.7s 完成态）+ 富文本答案（粗体/代码/标题/列表）；失败 → 未能完成（玫红）+ error 行 + 说明；`need_user` → 需要补充（琥珀）+ 追问 + “补充信息后，重新提交任务即可继续”；长答案默认折叠（“展开全文 · N 字”，76px + 渐隐遮罩），展开后完整显示并在紧凑面板内滚动，可“收起”。
+- 待执行队列行（`待执行 N · task…`，琥珀）；`voice_state=error` 时显示错误提示条（`语音前厅出错：…`，可点「启动语音」重试），错误期间不被后续 partial/speech 事件盖掉；`voice_exit` 或 `running=false` 后清空 partial/队列并显示“语音已停止”，**保留**最后转写、答案卡与错误提示移除。
+- 底部固定操作：主按钮 `#cBtnVoice`（未运行“启动语音”/运行中“语音运行中”+ 青绿脉冲点 + 波形图标；点击已运行会调 `voice_start` 并得到 `already_running` 提示；loading 态）；中间一行提示（“直接说话即可 · 按 Ctrl+C 停止语音窗口”/“正在执行语音任务，继续说话会自动排队”/“语音已停止 · 点「启动语音」再次开启”）；右侧 `#cBtnExpand` “展开”。
+- 440×360 下：标题栏 42 + 顶行 30 + 操作 37 固定，中间内容区约 224px 可滚动；长转写 transcript 自身 `max-height` 内滚动；整页无横向溢出（`documentElement.scrollWidth <= innerWidth`、`scrollHeight <= innerHeight`）。无记录/无答案时 transcript 垂直居中；有答案卡时自上而下排布。
+- 空态/听写态用大 orb 呼吸/光环/波形动效；`prefers-reduced-motion` 下全部静止。
+
+### 3) 全尺寸语音条（`#voiceStrip`，hero 下方）
+
+- 仅当 `voice.running` 或已有语音记录（partial/final/tasks/queued）或 error 信息时显示；空闲时完全隐藏，不影响原布局。显示时 `#app[data-voice="on"]`，空状态卡自动收紧（隐藏说明段）以让出空间。
+- 内容：状态 orb（颜色同紧凑）→ 两行主区：①「语音输入 · 中文（自动识别）」+ 状态（正在连接/正在听/正在执行/语音已停止/语音出错）+「排队 N」chip；② 实时文本（partial 波形+光标 / final 勾选 / 占位或启动提示）；③ 最近一条语音任务预览（正在执行：最新 step；已完成：“最近答复 …”；失败：“未能完成 …”；需补充：“想确认 …”）。右侧「语音小窗」按钮（`#btnVoiceCompact`）→ `set_compact(true)` 直接缩小。
+- 停止后语音条仍在（“语音已停止”+ 最后 final/最近答复），直到有新的语音或（重新）启动；`voice_exit` 时 Toast“语音前厅已停止”；语音失败 Toast；全尺寸下语音答案完成时 Toast“语音任务完成 · …”（紧凑下成功不弹 Toast，避免盖住答案卡；失败/需补充仍 Toast）。
+- 全尺寸启动语音仍保留原底部内联提示条“语音前厅已启动（独立窗口），按 Ctrl+C 停止”（9s 自动收起/可关）；紧凑下用状态胶囊/转写区/提示行表达，不弹提示条。
+
+### 4) 新增 / 变更的 JS API 与事件（已与 `luozi_v2/app.py` / `voice.py` 对齐）
+
+| 接口/事件 | UI 使用 |
+| --- | --- |
+| `set_compact(flag)` → `{ok, compact, width, height}` | 「缩小/展开」及语音条「语音小窗」；`ok:false`/异常 → Toast，不切换；失败保留原布局；`S.compact`/`#app[data-compact]` 切换 UI；窗口 resize 由后端做 |
+| `bootstrap.compact`、`bootstrap.voice {running, state, language}` | 初始紧凑判定（`compact:true` 优先于视口检测）；语音初始运行状态/语言（另兼容顶层 `voice_running` / `voice_state` / `voice_language`）；事件回放会覆盖为更新状态 |
+| `voice_start()` → `{ok, already_running, running, language, message}` | 设置 `voice.language`、`running`；首次点击乐观显示“正在连接…”；`already_running` 时保持现有记录/状态并提示“已在运行”；失败 Toast/内联提示（不改运行态） |
+| `voice_state {running, state, language, message?, task?, queued?}` | `connecting / listening / executing / idle / error / exited`；更新状态胶囊/orb/品牌点；`error` → Toast + 错误条（保持到 exit/恢复）；`exited`/`running:false` → 已停止；非 listening/executing 清 partial；不改契约 |
+| `voice_speech_started {}` | 清 partial、标记正在说话；转写区回“正在听，请说话…”；显示上一句；不覆盖 `executing`/`error` 状态 |
+| `voice_partial {text}` | 实时转写（大号、滚动、光标、波形），语音条/紧凑同步；首次事件可把 connecting 提升为 listening |
+| `voice_final {text, executing?, queued?, position?, ignored?}` | 定格 final、清 partial、记录 `finals`（保留 8 条）；`queued` → 入队并标“已排队”；`executing` → “执行中”；`ignored` → “未执行”；最近一句成为“上一句” |
+| `voice_queued {text, position}` | 入队（按 position 排序去重，最多 5 条）；紧凑待执行行 / 状态“排队 N” |
+| `voice_task_start {task}` | 移出队列、创建/置运行中语音卡、状态 executing；同步 final 标记 |
+| `voice_step {task?, turn?, tool, summary, ok, verified, elapsed_s…}` | 归到当前 running 语音卡（**真实 payload 没有 `task`，按 running 卡归属**）；紧凑执行中卡显示最新 step + 步数；用于“可选步骤显示” |
+| `voice_answer {task, success, answer, steps, elapsed_s, error?, need_user?, model?}` | 完成/失败/需补充语音卡；`steps/elapsed` 生成元信息；`error` 显示红框；`need_user` 显示补充提示；记录 `lastAnswer`；若仍有排队保持“正在执行 · 排队 N”，否则回到“正在听” |
+| `voice_exit {code?, running:false}` | 运行结束：停波形/清 partial/清队列/清当前任务；转“语音已停止”；保留 final/答案；Toast“语音前厅已停止” |
+| 事件回放 / 清空历史 | `voice_*` 不参与“清空历史”（`isClearedEvent` 只过滤普通任务事件），刷新后从事件回放重建语音显示；`clear_history` 只清普通任务历史 |
+| 桥接时机（lead 真机问题修复） | `bridgeReady()` = `window.pywebview && api && typeof api.bootstrap === 'function'`；`api` 存在但方法尚未注入时继续等桥接（不误判 ready）；real boot 遇 `NO_API` 继续 `waitForBridge` + 重试至约 9s，仍失败才错误页并提示“接口尚未就绪…请点击「重试连接」”；其他 bootstrap 失败仍最多自动重试 1 次 |
+
+### 5) Mock 语音流程（点击语音即可演示；无麦克风/无网络）
+
+- 第一次 `voice_start()`：返回 `{ok, already_running:false, running:true, language:'中文（自动识别）', message}`，并开始脚本（约 8.5s @speed=1，`?speed=2` 加速）：
+  `voice_state connecting` → `listening` →（第一句）`voice_speech_started` → `voice_partial ×5` → `voice_final(executing)` → `voice_task_start` → `voice_state executing` → `voice_step ×4` →（第二句在任务执行中到达）`voice_speech_started` → `partial ×5` → `voice_final(queued, position:1)` + `voice_queued` → 第一条 `voice_answer` → `voice_task_start`（第二句）→ `voice_step ×3` → 第二条 `voice_answer` → `voice_state listening`；之后保持“正在听”，再次点击返回 `already_running:true`（不重放）。
+- 调试钩子（`window.__luozi.mock.debug`，仅自检/演示）：`voiceFailNext()`（下一次 voice_start 失败）、`voiceLongNext()`（第二条答案为长文，用于折叠/滚动）、`voiceFailAnswerNext()`（第一句失败，仅一句）、`voiceAskNext()`（第一句 `need_user`，仅一句）、`voiceExit()`（发 `voice_exit`，运行态 → 已停止）、`voiceError(msg)`（发 `voice_state error` 并冻结后续流程，直到 `voiceExit()`）。
+- 自动演示冲突处理：紧凑模式启动/运行时不触发普通 auto demo；点击语音/缩小/展开都会置 `S.userTouched`；`startAutoDemo` 的两次定时都会跳过 compact/voice running/executing 状态；语音流程使用独立 `voice_*` 事件与独立的语音任务卡，不写入普通任务队列/历史。
+- `?mock=1&auto=0` 手动最稳；`?mock=1&compact=1` 可直接预览紧凑布局；`?mock=1` 默认 auto demo 仍可用。
+
+### 6) 交互/可访问性补充
+
+- 紧凑面包屑按钮均有 `title`/`aria-label`；`#cBtnVoice` 运行中 `aria-label` 更新；`#cBtnExpand`/`#btnExpand` 同义；语音状态胶囊 `role=status aria-live=polite`；错误条 `role=alert`；紧凑滚动区 `tabindex=-1`；`aria-hidden`/`inert` 在紧凑↔全尺寸切换时同步；新动效均在 `prefers-reduced-motion` 下关闭。
+- 键盘：标题栏按钮 Tab 可达；`Esc` 仍只用于关闭设置（紧凑无设置）；`Ctrl+Enter`/普通输入逻辑不变（紧凑隐藏输入，展开后恢复）。
+
+## v2.1 截图（`preview/20`–`37`，详细见 `preview/`）
+
+| 文件 | 内容 |
+| --- | --- |
+| `20-compact-empty.png` | 440×360 紧凑空态：语言徽标「语音输入 · 中文（自动识别）」+ 状态「语音待命」+ 大 orb 引导「点击语音，说话即可」+ 启动语音/展开 |
+| `21-compact-listening.png` | 实时 partial（“打开计算器，”+ 光标/波形）+ 状态「正在听…」+「语音运行中」+ 语言徽标 |
+| `22-compact-executing-queued.png` | 第一句执行中（扫光 + 执行中 + 语音任务 + 4 步 + 最新 step）+ 第二句「已排队」+ 待执行 1 行 + 状态「正在执行 · 排队 1」 |
+| `23-compact-answer.png` | 第二句答案卡（已完成 · 语音任务 · 3 步 · 2.7s · 复制）+ final「已识别」+ 正在听 |
+| `24-compact-via-shrink-440x700.png` | Mock 预览里点「缩小」后、视口尚未被后端 resize 的过渡态（440×700 高、空态）；仅自检留档（已移至 `_work/ui_dev/`） |
+| `25-compact-425x340-initial-size.png` | 初始外窗约 425×340 的紧凑空态（视口自适应、无溢出） |
+| `26-compact-long-answer.png` | 长答案折叠（“展开全文 · N 字” + 渐隐） |
+| `27-compact-long-answer-expanded.png` | 展开全文（紧凑滚动区内完整显示，“收起”） |
+| `28-compact-stopped.png` | `voice_exit` 后：「语音已停止」、保留最后转写与答案卡、按钮回「启动语音」 |
+| `29-compact-failure.png` | 失败答案卡：未能完成 + error 行 + 说明 |
+| `30-compact-need-user.png` | 需要补充（琥珀）+ 追问 + “补充信息后，重新提交任务即可继续” |
+| `31-compact-error.png` | 语音出错：状态「语音出错」+ 错误提示条（“麦克风连接中断（演示）…”）；进程仍运行中直到 voice_exit |
+| `32-full-voice-strip-listening.png` | 全尺寸 hero 下方语音条：语言徽标 +「正在听…」+ partial（波形/光标）+「语音小窗」按钮 |
+| `33-full-voice-strip-answer.png` | 全尺寸语音条：最近 final +「最近答复」预览 + 正在听（完成 Toast 已消失） |
+| `34-compact-after-strip-switch.png` | 从语音条点「语音小窗」进入紧凑，保留当前答案/记录 |
+| `35-full-voice-strip-stopped.png` | 停止后全尺寸语音条仍在：已停止 + 最后 final/最近答复 |
+| `36-realsize-425x663-full-idle.png` | 425×663 全尺寸（含标题栏「缩小」pill） |
+| `37-realsize-425x663-full-voice-strip.png` | 425×663 全尺寸 + 语音条：不溢出、不破版 |
+
+> 说明：`19-boot-error.png` 仍为启动失败页（由 `bridge_smoke.py` 生成）；`01`–`18` 已按 0.2.1 + 新标题栏（缩小 pill）重新生成。`24` 为过渡态，仅 `_work/ui_dev/` 留档。
 
 ## 已知限制 / 说明
 
 - 后端没有“取消任务 / 删除单个排队项 / 暂停”API，UI 也未提供；清空历史只影响已完成记录，不中断运行中任务与队列。
 - `test_api()` 按后端契约只使用**已保存**的模型/Key/Base URL；表单有未保存修改时结果下方会明确提示“本次测试使用的是已保存的配置”。
-- 语音前厅是独立进程，后端不回传其运行状态；UI 只根据 `voice_start()` 返回显示“已启动/已在运行”的一次性提示（内联提示条 9s 后自动收起，可手动关闭），无法感知用户之后在语音窗口按 Ctrl+C 停止。
+- 语音前厅仍以独立控制台窗口运行；v2.1 起后端通过 `voice_*` 事件回传状态/转写/答案，UI 只读展示。**没有停止按钮**：在语音窗口按 Ctrl+C 停止（`voice_exit` 后 UI 显示“语音已停止”并保留最后转写/答案）。
 - 历史上限为 5 条（后端 `history()` 也是 5）；`trace` 路径保存在卡片状态中但未在界面展示（避免暴露本机路径细节；如需可在后续加“查看轨迹”）。
 - 进度条为不确定扫光（后端不提供总步数/百分比）；计时基于收到 `start`/`step` 的本地时间，`answer.elapsed_s` 为后端权威耗时。
 - 真实模式只做了 fake bridge 契约自检；真实 WebView2 的 `window.pywebview.api` 注入时延、`pywebview-drag-region` 拖拽行为与托盘显隐需真机验证（启动等待已放宽到 9s + 自动重试 1 次 + 手动重试 + 演示回退）。
-- 若用 PyInstaller `--add-data luozi_v2/ui;luozi_v2/ui` 打包整个目录：`preview/`（约 10MB）与 `_dev/` 会一并带入；建议构建时排除这两个子目录（或只在发布仓库保留），不影响运行。
+- 若用 PyInstaller `--add-data luozi_v2/ui;luozi_v2/ui` 打包整个目录：`preview/`（约 19MB 截图）会一并带入；建议构建时排除 `preview/`（`_work/ui_dev/` 本就不在 `ui/` 内），不影响运行。
 - Mock 脚本仅用于演示状态；切换后端后真实任务结果以 `poll_events` 为准。
 
-## 最终冻结版本（运行文件）
+## 最终冻结版本（运行文件 · v2.1 / 0.2.1）
 
 | 文件 | 大小 | mtime | sha256 |
 | --- | --- | --- | --- |
-| `index.html` | 33,420 B | 2026-12-19 02:10:25 | `b92136ec681e6a0c2bf0ba4a0697b04e7474eb788ebb8e27703f0203c7a22542` |
-| `app.css` | 89,328 B | 2026-12-19 02:10:25 | `a141f8d2db0479ad7cae0c659d994dda6f286f802d7a88fd5513a52784c25f02` |
-| `app.js` | 119,670 B | 2026-12-19 02:15:56 | `91a5c0d204a43dbd386315f9dfdbbabea5ec86aaeb4c27a684641764e2936362` |
+| `index.html` | 37,378 B | 2026-12-19 12:19:24 | `ed2357f75896b7578ea0526af946e4823070e20a83c898188f398eeedee969c8` |
+| `app.css` | 118,947 B | 2026-12-19 12:08:06 | `be1447bef96d7410a5dba890426c5374c6c392238a55c21369ea73abf1559f27` |
+| `app.js` | 171,156 B | 2026-12-19 12:19:24 | `c73266ba30c4801ef964cabe015290558d0aab6f56fb2c06a3a73e524791fee5` |
 | `favicon.svg` | 1,445 B | 2026-12-19 02:08:13 | `5f73adcf80b4c4033ca023a2654f553c0c844cbc7b44eaa207f39475980810a4` |
 
-冻结后不再修改这 4 个运行文件；仅可补充 `preview/`、`_dev/` 与本文档。
+冻结后不再修改这 4 个运行文件；`preview/` 截图、`_work/ui_dev/` 脚本/日志与本文档可在冻结后补充。

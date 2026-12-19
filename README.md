@@ -6,11 +6,16 @@
 
 Luozi v2 是一个开源（MIT）的 Windows 桌面 AI 助手原型。它用规划模型（qwen3.8-flash / qwen3.8-max 等）选择**确定性工具**——计算器、资源管理器、文件沙盒、Edge 浏览器 DOM、微信窗口/聊天、通用应用启动——来真实操作电脑；只有 UIA/DOM 看不到的自绘界面才用视觉定位兜底。
 
-当前发行版：**v0.2.0**（桌面应用版；全新 440×700 无边框置顶小窗 + 设置 + 任务队列 + 安装器/便携版）。
+当前发行版：**v0.2.1**（桌面应用版；440×700 无边框置顶小窗 + **可缩小语音小窗** + 设置 + 任务队列 + 安装器/便携版）。
 
 <p align="center">
   <img src="docs/app-preview/01-idle.png" width="360" alt="Luozi v2 小窗空闲状态">
   <img src="docs/app-preview/02-running-queue.png" width="360" alt="Luozi v2 执行中与排队">
+</p>
+
+<p align="center">
+  <img src="docs/app-preview/21-compact-listening.png" width="360" alt="缩小后的语音小窗：中文（自动识别）+ 实时转写">
+  <img src="docs/app-preview/23-compact-answer.png" width="360" alt="缩小后的语音小窗：识别文字 + 语音任务答案">
 </p>
 
 更多界面截图在 [`docs/app-preview/`](docs/app-preview/)。
@@ -19,13 +24,13 @@ Luozi v2 是一个开源（MIT）的 Windows 桌面 AI 助手原型。它用规�
 
 ## 下载与安装
 
-**GitHub Releases：** <https://github.com/Zmmion/luozi-v2/releases/tag/v0.2.0>
+**GitHub Releases：** <https://github.com/Zmmion/luozi-v2/releases/tag/v0.2.1>
 
 | 文件 | 说明 |
 |---|---|
-| **[LuoziV2-Setup-0.2.0.exe](https://github.com/Zmmion/luozi-v2/releases/download/v0.2.0/LuoziV2-Setup-0.2.0.exe)** | **推荐 · 安装版**（约 70 MB）：per-user 安装，无需管理员；开始菜单 + 可选桌面快捷方式 + 卸载器 |
-| **[LuoziV2-0.2.0-win64-portable.zip](https://github.com/Zmmion/luozi-v2/releases/download/v0.2.0/LuoziV2-0.2.0-win64-portable.zip)** | **便携版**（约 78 MB）：解压即用，不写安装记录 |
-| [SHA256SUMS.txt](https://github.com/Zmmion/luozi-v2/releases/download/v0.2.0/SHA256SUMS.txt) | 安装器、便携包与文档的 SHA-256 校验值 |
+| **[LuoziV2-Setup-0.2.1.exe](https://github.com/Zmmion/luozi-v2/releases/download/v0.2.1/LuoziV2-Setup-0.2.1.exe)** | **推荐 · 安装版**（约 70 MB）：per-user 安装，无需管理员；开始菜单 + 可选桌面快捷方式 + 卸载器 |
+| **[LuoziV2-0.2.1-win64-portable.zip](https://github.com/Zmmion/luozi-v2/releases/download/v0.2.1/LuoziV2-0.2.1-win64-portable.zip)** | **便携版**（约 78 MB）：解压即用，不写安装记录 |
+| [SHA256SUMS.txt](https://github.com/Zmmion/luozi-v2/releases/download/v0.2.1/SHA256SUMS.txt) | 安装器、便携包与文档的 SHA-256 校验值 |
 | [DOWNLOAD.md](DOWNLOAD.md) · [RELEASE_NOTES.md](RELEASE_NOTES.md) · [README.txt](assets/v2/APP-README.txt) | 下载/安装/校验/卸载说明 · 版本变更与已知限制 · 应用内使用说明 |
 
 **系统要求**：Windows 10 / 11 x64；已安装 Microsoft Edge WebView2 Runtime（Win11 自带）；需要网络访问模型 API。
@@ -38,10 +43,10 @@ Luozi v2 是一个开源（MIT）的 Windows 桌面 AI 助手原型。它用规�
 
 ### 1. 安装并启动
 
-1. 从上面的 Release 下载 **`LuoziV2-Setup-0.2.0.exe`**，双击运行。安装是当前用户级（`%LOCALAPPDATA%\Programs\LuoziV2`），不需要管理员权限，也不会覆盖旧版落子。
+1. 从上面的 Release 下载 **`LuoziV2-Setup-0.2.1.exe`**，双击运行。安装是当前用户级（`%LOCALAPPDATA%\Programs\LuoziV2`），不需要管理员权限，也不会覆盖旧版落子。
 2. 如果 SmartScreen 拦一下：点「更多信息」→「仍要运行」（安装包未做代码签名）。
 3. 安装完成后，从桌面的 **「落子 Luozi v2」** 或开始菜单启动；关闭主界面默认只是收起到右下角托盘，不会退出。
-4. 不想安装：下载 `LuoziV2-0.2.0-win64-portable.zip`，解压到任意目录，运行里面的 `LuoziV2.exe`。
+4. 不想安装：下载 `LuoziV2-0.2.1-win64-portable.zip`，解压到任意目录，运行里面的 `LuoziV2.exe`。
 
 ### 2. 第一次使用：配置你自己的 API Key
 
@@ -94,12 +99,20 @@ Luozi v2 是一个开源（MIT）的 Windows 桌面 AI 助手原型。它用规�
 - 托盘菜单：**打开落子小窗** / **启动语音前厅** / **退出**。要真正退出请用托盘 → 退出。
 - 只允许单实例；重复启动会提示「已经在运行」。
 
+### 6.1 缩小为语音小窗（v0.2.1）
+
+- 标题栏的**缩小按钮**（向下收起的图标，悬停提示「缩小为语音小窗」）会把窗口收成约 440×360 的紧凑面板；紧凑标题栏的「展开」恢复 440×700。
+- 紧凑面板顶部显示 **「语音输入 · 中文（自动识别）」**，实时显示说话中的转写（边听边出字）、最终转写、语音状态（正在听/正在执行/排队 N/已停止/出错）与最近语音答案；空闲时保留上一次输入/答案。
+- 未启动语音时，紧凑面板有「语音」按钮/引导；点一下仍会打开独立的语音控制台窗口（按 Ctrl+C 停止）。**语音前厅继续在独立窗口运行**，小窗只是同步显示转写与答案。
+- 全尺寸主界面在有语音运行/记录时也会显示「语音输入 · 中文」条。
+
 ### 7. 语音前厅（独立窗口）
 
-1. 点小窗左下角 **语音**（或托盘 →「启动语音前厅」），会打开一个独立的控制台窗口。
+1. 点小窗左下角 **语音**（或托盘 →「启动语音前厅」；紧凑小窗里也有语音按钮），会打开一个独立的控制台窗口。
 2. 对着麦克风说一句任务，松口后由 Qwen Realtime 听写交给 Planner 执行；执行期间仍可继续说下一句，会自动排队，当前任务完成后执行。
 3. 在语音窗口按 **Ctrl+C** 停止；它默认也不自动关闭应用。
-4. 目前只做语音输入，**不朗读回答**；真人麦克风/噪声环境未系统测试，细节与限制见 [VOICE.md](VOICE.md)。
+4. 说话时，小窗（全尺寸语音条或缩小后的紧凑小窗）会同步显示语言「中文（自动识别）」与识别文字/最近答案；按标题栏「缩小」可在语音过程中只保留这个小语音面板。
+5. 目前只做语音输入，**不朗读回答**；真人麦克风/噪声环境未系统测试，细节与限制见 [VOICE.md](VOICE.md)。
 
 ### 8. 数据、卸载与排障
 
@@ -137,7 +150,7 @@ Luozi v2 是一个开源（MIT）的 Windows 桌面 AI 助手原型。它用规�
 ## 功能现状（v0.2.0）
 
 **桌面应用**
-- 440×700 无边框、置顶、可拖拽小窗；深色玻璃拟态 + 光球主视觉；步骤时间线 / 排队 / 答案卡 / 失败 / 需补充信息。
+- 440×700 无边框、置顶、可拖拽小窗；深色玻璃拟态 + 光球主视觉；步骤时间线 / 排队 / 答案卡 / 失败 / 需补充信息；**可缩小为约 440×360 的语音小窗**，紧凑显示语言「中文（自动识别）」+ 实时/最终转写 + 最近语音答案。
 - 设置：模型选择、API Key（Windows 凭据管理器）、测试连接、Base URL 高级项、保留应用开关、最大工具步数。
 - 任务队列：执行中继续提交自动 FIFO；保留最近 5 条；托盘（打开小窗/启动语音前厅/退出）；关闭按钮默认隐藏到托盘。
 - 语音前厅：`LuoziV2.exe --voice` 或小窗「语音」按钮启动独立窗口；Qwen Realtime 只做听写，不控制桌面；执行中继续监听，下一句入队，完成后自动执行。
@@ -151,7 +164,7 @@ Luozi v2 是一个开源（MIT）的 Windows 桌面 AI 助手原型。它用规�
 
 **评测与测试**
 - 32 个结构化真实桌面任务（计算器/资源管理器/文件沙盒/本地网页/微信窗口/公网网页/Canvas 多轮/鲁棒性）；2026-12-18 记录：qwen3.8-flash 32/32、qwen3.8-max 原始 31/32（视觉任务未额外调 browser_read，修正口径后重跑 32/32）；详见 [EVALUATION.md](EVALUATION.md)。
-- 离线测试 416 个（25 个 opt-in 真实 UI 测试）；UI Mock 126/126、桥接契约 99/99；打包自检 28 项（frozen=true）。
+- 离线测试 424 个（25 个 opt-in 真实 UI 测试）；UI 回归 126/126、桥接契约 127/127、紧凑语音 112/112；打包自检 28 项（frozen=true）。
 - 最近真实开放任务：打开浏览器→放大→新建窗口→搜索冒险王→点开第二个结果 5/5 完成（38.94s）；「打开夸克」5.19s。
 
 ---

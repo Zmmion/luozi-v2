@@ -443,6 +443,46 @@ def _display_width(text: str) -> int:
     return sum(2 if ord(ch) > 0x2E7F else 1 for ch in str(text))
 
 
+VOICE_UI_LANGUAGE = "中文（自动识别）"
+
+
+def _emit_ui_event(sink: Callable[[dict[str, Any]], None] | None, event: dict[str, Any]) -> None:
+    """Best-effort structured event for the desktop mini window (never raises)."""
+    if sink is None:
+        return
+    try:
+        sink(event)
+    except Exception:  # noqa: BLE001 - UI sink must never break the voice loop
+        pass
+
+
+def make_ui_event_sink(path: str | Path) -> Callable[[dict[str, Any]], None]:
+    """Build a thread-safe JSONL sink for the desktop mini window.
+
+    Truncates ``path`` at creation; each event is one UTF-8 JSON line flushed
+    immediately so the app can tail it while the voice process is running.
+    """
+    target = Path(path)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("", encoding="utf-8")
+    except Exception:
+        pass
+    lock = threading.Lock()
+
+    def sink(event: dict[str, Any]) -> None:
+        try:
+            line = json.dumps(event, ensure_ascii=False, default=str) + "\n"
+            with lock:
+                with open(target, "a", encoding="utf-8") as fh:
+                    fh.write(line)
+                    fh.flush()
+        except Exception:
+            pass
+
+    return sink
+
+
 # ===========================================================================
 # Orchestrator result helpers
 # ===========================================================================
@@ -646,6 +686,7 @@ class VoiceFrontDesk:
         cleanup_each_turn: bool = False,
         toolbox: Any = None,
         show_partials: bool = False,
+        event_sink: Callable[[dict[str, Any]], None] | None = None,
         mode: str = "voice",
         plan_model: str = "",
         realtime_model: str = "",
@@ -657,6 +698,7 @@ class VoiceFrontDesk:
         self._source = source
         self._orchestrator = orchestrator
         self._console = console or Console()
+        self._event_sink = event_sink
         self._transcribe_only = bool(transcribe_only)
         self._max_turns = max(0, int(max_turns or 0))
         self._settle_s = max(0.0, float(settle_s))
@@ -733,6 +775,9 @@ class VoiceFrontDesk:
     def _say(self, text: str) -> None:
         self._console.line(text)
 
+    def _emit_ui(self, etype: str, **fields: Any) -> None:
+        _emit_ui_event(self._event_sink, {"type": etype, **fields})
+
     def _welcome_line(self) -> str:
         if self._transcribe_only:
             return (
@@ -766,6 +811,7 @@ class VoiceFrontDesk:
                 self._partial_last = text
                 self._partial_last_at = now
                 self._console.partial(text)
+                self._emit_ui("voice_partial", text=text)
             return
 
         if kind == "transcript_final":
@@ -783,6 +829,7 @@ class VoiceFrontDesk:
             if not self._transcribe_only and (self._executing or self._task is not None):
                 return
             self._say("[正在听] 检测到语音，正在转写…")
+            self._emit_ui("voice_speech_started")
             return
 
         if kind == "assistant_delta":
@@ -835,6 +882,7 @@ class VoiceFrontDesk:
                 self._first_final_at = now
             self._say(f"[听到] {text}")
             self._transcripts.append(text)
+            self._emit_ui("voice_final", text=text, executing=False, queued=False, transcribe_only=True)
             if self._max_turns > 0 and self._final_count >= self._max_turns:
                 self._complete("max_turns", 0)
             return
@@ -874,12 +922,16 @@ class VoiceFrontDesk:
                 self._queued.append(event)
                 self._queued_events.append(event)
                 self._say(f"[排队] 已记住下一个任务（当前完成后自动执行）：{text}（待执行 {len(self._queued)} 条）")
+                self._emit_ui("voice_final", text=text, executing=True, queued=True, position=len(self._queued))
+                self._emit_ui("voice_queued", text=text, position=len(self._queued))
                 return
             # --no-queue: legacy behaviour, ignore speech heard during a task.
             self._ignored.append(text)
             self._say("[忽略] 任务执行中，已暂停监听；这条语音不会执行，也不会排队。")
+            self._emit_ui("voice_final", text=text, executing=True, queued=False, ignored=True)
             return
 
+        self._emit_ui("voice_final", text=text, executing=False, queued=False)
         self._transcripts.append(text)
         self._begin_task(text)
 
@@ -896,6 +948,8 @@ class VoiceFrontDesk:
             except Exception:  # noqa: BLE001
                 pass
         self._say(f"[正在执行] {text}")
+        self._emit_ui("voice_task_start", task=text)
+        self._emit_ui("voice_state", running=True, state="executing", task=text, queued=len(self._queued), language=VOICE_UI_LANGUAGE)
         if self._queue_enabled:
             self._say("[继续监听] 任务执行期间继续听；你说的话会记为下一个任务，当前完成后按顺序自动执行；Ctrl+C 停止。")
         else:
@@ -951,6 +1005,17 @@ class VoiceFrontDesk:
                 return
             for line in result_lines(entry):
                 self._say(line)
+            self._emit_ui(
+                "voice_answer",
+                task=text,
+                success=bool(entry.get("success")),
+                answer=str(entry.get("answer") or ""),
+                steps=int(entry.get("steps") or 0),
+                elapsed_s=entry.get("elapsed_s"),
+                error=entry.get("error"),
+                need_user=bool(entry.get("need_user")),
+                model=entry.get("model") or self._plan_model,
+            )
             if self._cleanup_each_turn:
                 await self._cleanup_owned()
         finally:
@@ -976,6 +1041,7 @@ class VoiceFrontDesk:
                             pass
                         self._listen_gate.set()
                         self._say(f"[正在听] 任务结束，恢复监听（已完成 {len(self._turns)} 轮）。")
+                        self._emit_ui("voice_state", running=True, state="listening", language=VOICE_UI_LANGUAGE, message="正在听，请说话…")
 
     def _after_task_queue_mode(self) -> None:
         """Default queue mode: start the next queued task (FIFO) or resume/finish."""
@@ -1153,16 +1219,19 @@ class VoiceFrontDesk:
         """
         self._loop = asyncio.get_running_loop()
         self._started_at = time.monotonic()
+        self._emit_ui("voice_state", running=True, state="connecting", language=VOICE_UI_LANGUAGE, message="正在连接语音前厅…")
         try:
             await self._client.connect()
             await self._source.start()
         except BaseException as exc:
             if not isinstance(exc, asyncio.CancelledError):
                 self._fatal_error = f"语音前厅启动失败：{type(exc).__name__}: {exc}"
+                self._emit_ui("voice_state", running=True, state="error", language=VOICE_UI_LANGUAGE, message=self._fatal_error)
             await self._shutdown()
             raise
         self._connected = True
         self._say(self._welcome_line())
+        self._emit_ui("voice_state", running=True, state="listening", language=VOICE_UI_LANGUAGE, message="正在听，请说话…")
         self._pump_task = asyncio.create_task(self._audio_pump(), name="luozi-voice-audio")
         self._receiver_task = asyncio.create_task(self._receive_loop(), name="luozi-voice-receive")
         self._watcher_task = asyncio.create_task(self._watch_completion(), name="luozi-voice-watch")
@@ -1208,6 +1277,17 @@ class VoiceFrontDesk:
             await self._client.close()
         except Exception:  # noqa: BLE001
             pass
+        summary = self.summary()
+        self._emit_ui(
+            "voice_state",
+            running=False,
+            state="exited",
+            language=VOICE_UI_LANGUAGE,
+            reason=summary.get("reason"),
+            exit_code=summary.get("exit_code"),
+            message="语音前厅已停止",
+        )
+        self._emit_ui("voice_exit", running=False, code=summary.get("exit_code"), reason=summary.get("reason"))
 
     # --------------------------------------------------------------- summary
     def summary(self) -> dict[str, Any]:
@@ -1273,6 +1353,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--text", default=None, help="调试：跳过语音，直接把文本注入同一 Orchestrator 流程（非语音）")
     p.add_argument("--transcribe-only", action="store_true", help="只连接实时前厅并打印转写，不调用 Orchestrator、不操作桌面")
     p.add_argument("--trace-dir", default="", help="Orchestrator/ToolBox trace 目录（默认 <luozi-v2>/eval/out/traces）")
+    p.add_argument("--ui-events", default="", help="可选：把语音状态/转写/答案以 JSONL 追加到该文件（供桌面小窗显示；不改变终端输出）")
     p.add_argument("--json", action="store_true", help="结束时在 stdout 额外打印一行 JSON 摘要")
     p.add_argument("--cleanup", action="store_true", help="显式开启自动清理：每任务结束及退出时调用 ToolBox.cleanup() 关闭本实例拥有的应用/浏览器，并向 ToolBox 传 auto_cleanup=True（默认不清理，应用保持打开）")
     p.add_argument("--keep-open", action="store_true", help="兼容旧参数：现在默认即保留应用/不自动清理；仅 --cleanup 时才清理（--cleanup 优先）")
@@ -1300,12 +1381,27 @@ def _make_orchestrator(
     trace_dir: str,
     console: Console,
     factory: Callable[..., Any] | None = None,
+    ui_sink: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[Any, Any, str]:
     """Build (orchestrator, toolbox, model) using the existing v2 stack (or an injected factory)."""
     from .llm import model_name
 
     model = model_name(args.model)
-    on_step = lambda entry: _emit_step(console, entry)  # noqa: E731
+    def on_step(entry: Any) -> None:
+        _emit_step(console, entry)
+        if ui_sink is not None and isinstance(entry, dict) and entry.get("kind") == "tool":
+            _emit_ui_event(
+                ui_sink,
+                {
+                    "type": "voice_step",
+                    "turn": entry.get("turn"),
+                    "tool": entry.get("tool"),
+                    "summary": str(entry.get("summary") or "")[:600],
+                    "ok": bool(entry.get("ok")),
+                    "verified": bool(entry.get("verified")),
+                    "elapsed_s": entry.get("elapsed_s"),
+                },
+            )
 
     if factory is not None:
         made = factory(trace_dir=trace_dir, console=console, args=args, on_step=on_step)
@@ -1436,6 +1532,7 @@ async def _run_voice_mode(
     factory: Callable[..., Any] | None,
     client_factory: Callable[..., Any] | None,
     trace_dir: str,
+    ui_sink: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     from .llm import load_api_key, model_name
 
@@ -1455,7 +1552,7 @@ async def _run_voice_mode(
                 raise RuntimeError("未配置 DASHSCOPE_API_KEY（环境变量/Windows 用户环境变量/凭据管理器均未找到）")
 
         if not args.transcribe_only:
-            orchestrator, toolbox, model = _make_orchestrator(args, trace_dir=trace_dir, console=console, factory=factory)
+            orchestrator, toolbox, model = _make_orchestrator(args, trace_dir=trace_dir, console=console, factory=factory, ui_sink=ui_sink)
 
         if client_factory is not None:
             client = client_factory(
@@ -1506,6 +1603,7 @@ async def _run_voice_mode(
             cleanup_each_turn=bool(args.cleanup),
             toolbox=toolbox,
             show_partials=bool(show_partials),
+            event_sink=ui_sink,
             mode=mode,
             plan_model=model if not args.transcribe_only else "",
             realtime_model=args.realtime_model,
@@ -1561,6 +1659,7 @@ def main(
     tty = bool(out is None and getattr(sys.stdout, "isatty", lambda: False)())
     console = Console(write=write, tty=tty, show_partials=tty)
     trace_dir = str(args.trace_dir or _DEFAULT_TRACE_DIR)
+    ui_sink = make_ui_event_sink(args.ui_events) if getattr(args, "ui_events", "") else None
 
     if args.text is not None:
         if not str(args.text).strip():
@@ -1580,7 +1679,7 @@ def main(
         if args.text is not None:
             summary = asyncio.run(_run_text_mode(args, console, orchestrator_factory, trace_dir))
         else:
-            summary = asyncio.run(_run_voice_mode(args, console, orchestrator_factory, client_factory, trace_dir))
+            summary = asyncio.run(_run_voice_mode(args, console, orchestrator_factory, client_factory, trace_dir, ui_sink=ui_sink))
     except KeyboardInterrupt:
         console.line("[停止] 收到 Ctrl+C：已停止采集/关闭实时连接，语音前厅退出。")
         return 130

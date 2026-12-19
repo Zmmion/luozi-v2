@@ -1,7 +1,8 @@
 # 下载与安装 · 落子 Luozi v2 v0.2.0
 
 - **版本**：0.2.0 ｜ **发布日期**：2026-12-19 ｜ **平台**：Windows 10 / 11 x64
-- **发行页**：GitHub Releases（仓库确定后由发布者补充链接；当前仓库尚未 push，见 `PUBLISH_GITHUB.md`）
+- **发行页**：<https://github.com/Zmmion/luozi-v2/releases/tag/v0.2.0>
+- **仓库**：<https://github.com/Zmmion/luozi-v2>
 - **发行说明**：[RELEASE_NOTES.md](RELEASE_NOTES.md) ｜ **安装/使用/卸载/数据说明**：[README.txt](README.txt)（= `assets/v2/APP-README.txt`）
 
 ## 一、下载哪些文件
